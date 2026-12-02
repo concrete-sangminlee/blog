@@ -34,6 +34,9 @@ export function headingDisplayText(text: string, filePath: string | undefined): 
  * - Lazy-loads and async-decodes prose images.
  * - Marks external links `rel="noopener noreferrer"` without forcing a
  *   new tab (readers decide that themselves).
+ * - Keeps links to files on this site (a PDF, a dataset) out of Astro's
+ *   viewport prefetch and the client router, which would download them
+ *   as soon as the link scrolled into view, and again on click.
  */
 export default function rehypeProse() {
   return (tree: Root, file: ProseFile) => {
@@ -92,10 +95,21 @@ export default function rehypeProse() {
         const href = node.properties["href"];
         if (typeof href === "string" && /^https?:\/\//.test(href)) {
           node.properties["rel"] = ["noopener", "noreferrer"];
+        } else if (typeof href === "string" && isLocalFile(href)) {
+          node.properties["dataAstroPrefetch"] = "false";
+          node.properties["dataAstroReload"] = "";
         }
       }
     });
   };
+}
+
+/** A same-site link whose path ends in a file extension other than .html. */
+export function isLocalFile(href: string): boolean {
+  if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(href) || href.startsWith("#")) return false;
+  const pathname = href.split(/[?#]/)[0] ?? "";
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(pathname)?.[1]?.toLowerCase();
+  return ext !== undefined && ext !== "html" && ext !== "htm";
 }
 
 function hasClass(node: Element, name: string): boolean {

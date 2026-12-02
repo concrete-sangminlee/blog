@@ -22,11 +22,27 @@ const props = Astro.props;
     <ScrollProgress />
     <Header />
 
-    <main id="main-content" class="mx-auto max-w-[1200px] px-6 py-8" tabindex="-1">
+    {/* No permanent tabindex: it made any click in the article focus
+        <main>, so the next Tab jumped back to the top. The skip link
+        makes it focusable only for its own jump (script below). */}
+    <main id="main-content" class="mx-auto max-w-[1200px] px-6 py-8">
       <slot />
     </main>
 
     <Footer />
     <div id="copy-toast" class="copy-toast" role="status" aria-live="polite"></div>
+    <script>
+      // Move focus into <main> for the skip link, so the next Tab starts
+      // inside the content. Delegated: survives client-side navigation.
+      document.addEventListener("click", (event) => {
+        if (!(event.target as Element | null)?.closest(".skip-link")) return;
+        const main = document.getElementById("main-content");
+        if (!main) return;
+        event.preventDefault();
+        main.setAttribute("tabindex", "-1");
+        main.focus();
+        main.addEventListener("blur", () => main.removeAttribute("tabindex"), { once: true });
+      });
+    </script>
   </body>
 </html>

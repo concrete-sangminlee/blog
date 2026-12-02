@@ -9,7 +9,13 @@ const posts = await getAllPosts();
 const recent = posts.slice(0, 3);
 // Titles and slugs for the client-side "did you mean" lookup. JSON in a
 // non-executable script tag; "<" escaped so a title can't close it.
-const index = JSON.stringify(posts.map((post) => ({ id: post.id, title: post.data.title }))).replace(/</g, "\\u003c");
+// The site's own pages are candidates too: /blog/About/ or /blog/post/
+// should point at them, not at a post that merely contains the word.
+const index = JSON.stringify([
+  ...posts.map((post) => ({ id: post.id, title: post.data.title })),
+  { id: "posts", title: "전체 글" },
+  { id: "about", title: "소개" },
+]).replace(/</g, "\\u003c");
 ---
 
 <BaseLayout title="404 · 페이지를 찾을 수 없습니다" description="페이지를 찾을 수 없습니다" noIndex>
@@ -133,14 +139,14 @@ const index = JSON.stringify(posts.map((post) => ({ id: post.id, title: post.dat
 </style>
 
 <script>
-  import { closestPost, requestedSlug, type PostRef } from "@/lib/suggest";
+  import { closestPost, requestedSegments, type PostRef } from "@/lib/suggest";
 
   function suggest() {
     const target = document.getElementById("did-you-mean");
     const data = document.getElementById("post-index")?.textContent;
     if (!target || !data) return;
     const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-    const match = closestPost(requestedSlug(location.pathname, base), JSON.parse(data) as PostRef[]);
+    const match = closestPost(requestedSegments(location.pathname, base), JSON.parse(data) as PostRef[]);
     if (!match) return;
     const link = document.createElement("a");
     link.href = `${base}${match.id}/`;

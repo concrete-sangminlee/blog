@@ -102,7 +102,7 @@ const readingMinutes = getReadingMinutes(body);
       {/* First in the DOM so keyboard users reach the TOC before the whole
           article and comment thread; order-last keeps it on the right. */}
       {tocHeadings.length > 1 && (
-        <div class="hidden w-56 shrink-0 lg:order-last lg:block">
+        <div class="toc-column hidden w-56 shrink-0 lg:order-last lg:block">
           <TableOfContents headings={tocHeadings} variant="sidebar" />
         </div>
       )}
@@ -168,6 +168,12 @@ const readingMinutes = getReadingMinutes(body);
     display: inline-block;
     width: 1.75rem;
     text-align: center;
+  }
+
+  /* The sidebar comes first in the DOM; as a scroll anchor it would stop
+     Chrome compensating for images that load above a #section target. */
+  .toc-column {
+    overflow-anchor: none;
   }
 
   .draft-banner {

@@ -1,4 +1,6 @@
 ---
+import { localImageSize } from "@/utils/local-image-size";
+
 /**
  * Captioned figure. Usage in MDX (available without an import):
  *
@@ -15,7 +17,12 @@ interface Props {
   height?: number;
 }
 
-const { src, alt, caption, width, height } = Astro.props;
+const { src, alt, caption } = Astro.props;
+// Read the file's own size when the author gave none, so the figure's
+// space is reserved before it loads.
+const size = Astro.props.width && Astro.props.height ? null : await localImageSize(src, import.meta.env.BASE_URL);
+const width = Astro.props.width ?? size?.width;
+const height = Astro.props.height ?? size?.height;
 ---
 
 <figure>
