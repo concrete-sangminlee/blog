@@ -7,11 +7,13 @@ import { getAllPosts } from "@/utils/posts";
 const posts = await getAllPosts();
 ---
 
-<ListLayout title="전체 글" description="최신순으로 정렬한 모든 글 목록">
+{/* An empty list is thin content: keep it out of search until the first
+    post is published (the sitemap drops it too, see astro.config.ts). */}
+<ListLayout title="전체 글" description="구조공학과 인공지능에 관한 모든 글을 최신순으로 모았습니다." noIndex={posts.length === 0}>
   {posts.length > 0 ? (
     <div class="space-y-1">
       {posts.map((post, i) => (
-        <PostCard post={post} index={i} headingLevel={2} />
+        <PostCard post={post} index={i} headingLevel={2} morph={i < 12} />
       ))}
     </div>
   ) : (

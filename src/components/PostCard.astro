@@ -1,7 +1,7 @@
 ---
 import type { BlogPost } from "@/utils/posts";
 import { href } from "@/utils/paths";
-import { formatDateShort } from "@/lib/dates";
+import { formatDateShort, toSiteIso } from "@/lib/dates";
 import { getPostThumbnail, SOCIAL_IMAGE_WIDTH, SOCIAL_IMAGE_HEIGHT } from "@/utils/social-image";
 
 interface Props {
@@ -9,9 +9,15 @@ interface Props {
   index?: number;
   /** Heading level for the card title, so each page keeps a clean outline. */
   headingLevel?: 2 | 3;
+  /**
+   * Morph the title into the post's heading on navigation. Each name costs
+   * a ~2.4 KB style block in the page head, so long lists name only their
+   * first cards (200 posts made /posts/ 720 KB, two thirds of it these).
+   */
+  morph?: boolean;
 }
 
-const { post, index = 0, headingLevel = 3 } = Astro.props;
+const { post, index = 0, headingLevel = 3, morph = true } = Astro.props;
 const { title, description, pubDate, tags, featured, draft } = post.data;
 const imageUrl = getPostThumbnail(post);
 // The generated card repeats the title and description below it; on a
@@ -28,7 +34,9 @@ const truncatedDesc =
   class:list={["post-card", { "post-card-static": index === 0 }]}
   style={index > 0 ? `animation-delay: ${Math.min(index, 6) * 80}ms;` : undefined}
 >
-  <a href={postHref} class="post-card-link">
+  {/* Prefetch on hover, not when scrolled into view: skimming a long list
+      would otherwise download every post and thumbnail. */}
+  <a href={postHref} class="post-card-link" data-astro-prefetch="hover">
     <div class="post-card-inner">
       <div class:list={["post-card-media", { "post-card-media-generated": generatedThumb }]}>
         {/* Lazy for generated cards: a lazy image inside display:none is
@@ -47,14 +55,18 @@ const truncatedDesc =
 
       <div class="post-card-body">
         <div class="post-card-meta">
-          <time datetime={pubDate.toISOString()}>{formatDateShort(pubDate)}</time>
+          <time datetime={toSiteIso(pubDate)}>{formatDateShort(pubDate)}</time>
           {featured && <span class="featured-badge">추천</span>}
           {draft && <span class="draft-badge">초안</span>}
         </div>
 
-        <Heading class="post-card-title" transition:name={`post-title-${post.id}`}>
-          {title}
-        </Heading>
+        {/* The directive must be absent, not undefined: Astro gives an
+            unnamed transition:name an automatic name (and a style block). */}
+        {morph ? (
+          <Heading class="post-card-title" transition:name={`post-title-${post.id}`}>{title}</Heading>
+        ) : (
+          <Heading class="post-card-title">{title}</Heading>
+        )}
 
         <p class="post-card-desc">{truncatedDesc}</p>
 

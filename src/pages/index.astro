@@ -18,7 +18,7 @@ const featuredIds = new Set(shownFeatured.map((post) => post.id));
 const recentPosts = allPosts.filter((post) => !featuredIds.has(post.id)).slice(0, 8);
 ---
 
-<BaseLayout title={SITE.title} description={SITE.description}>
+<BaseLayout title={SITE.title} documentTitle={`${SITE.title} · 구조공학과 인공지능의 기록`} description={SITE.description}>
   <section class:list={["home-intro", { "home-intro-empty": allPosts.length === 0 }]} aria-labelledby="home-hero-title">
     <PageIntro
       headingId="home-hero-title"

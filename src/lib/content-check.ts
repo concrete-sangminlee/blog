@@ -20,6 +20,9 @@ import type { Finding } from "./post-rules.ts";
  *   image whose path has spaces, a footnote without a definition).
  * - Bare URLs that swallow the Korean particle after them.
  * - Setext (underlined) h1 headings, and reference links outside the base.
+ * - Active HTML: <script>, on…= handlers, javascript: URLs, and frames of
+ *   this site. Posts share an origin with the admin, where the write
+ *   token is typed, so script in a post is script next to the token.
  *
  * Kept apart from post-rules.ts so the admin loads the parser and KaTeX
  * lazily, only when it saves.
@@ -112,6 +115,9 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
         break;
       case "link":
         checkBareUrl(node, add);
+        if (/^\s*(?:javascript|vbscript|data):/i.test(node.url ?? "")) {
+          add("error", node, "active-html", `link to ${node.url?.split(":")[0]}: URL; posts may not run script`);
+        }
         break;
       case "heading": {
         const line = node.position?.start.line ?? 0;
@@ -131,6 +137,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
         if (/<img\b/i.test(node.value ?? "") && !/\salt\s*=/i.test(node.value ?? "")) {
           add("error", node, "image-alt", "<img> without alt text");
         }
+        checkActiveHtml(node.value ?? "", node, add);
         break;
     }
   });
@@ -145,9 +152,42 @@ function attribute(node: Node, name: string): { present: boolean; value: unknown
   return { present: Boolean(attr), value: attr?.value };
 }
 
+const ACTIVE_ELEMENTS = new Set(["script", "object", "embed", "base", "meta", "link", "form"]);
+
+/** Script-capable raw HTML in a Markdown body. */
+function checkActiveHtml(html: string, node: Node, add: Add) {
+  const element = /<(script|object|embed|base|meta|link|form)\b/i.exec(html);
+  if (element) add("error", node, "active-html", `<${element[1]?.toLowerCase()}> isn't allowed in posts (they share an origin with the admin)`);
+  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(html)) add("error", node, "active-html", "on…= event handlers aren't allowed in posts");
+  if (/\s(?:href|src|action|formaction)\s*=\s*["']?\s*(?:javascript|vbscript):/i.test(html)) add("error", node, "active-html", "javascript: URLs aren't allowed in posts");
+  const frame = /<iframe\b[^>]*\ssrc\s*=\s*["']?([^"'\s>]*)/i.exec(html);
+  if (frame && !/^https:\/\//i.test(frame[1] ?? "")) {
+    add("error", node, "active-html", "<iframe> must load an https:// address on another site (a page of this site in a frame shares the admin's origin)");
+  }
+}
+
 function checkJsx(node: Node, add: Add) {
   const name = node.name;
   if (!name) return;
+  const lower = name.toLowerCase();
+  if (ACTIVE_ELEMENTS.has(lower)) {
+    add("error", node, "active-html", `<${lower}> isn't allowed in posts (they share an origin with the admin)`);
+    return;
+  }
+  for (const attr of node.attributes ?? []) {
+    if (attr.type === "mdxJsxAttribute" && /^on[A-Za-z]/.test(attr.name ?? "")) {
+      add("error", node, "active-html", "on…= event handlers aren't allowed in posts");
+    }
+    if (attr.type === "mdxJsxAttribute" && typeof attr.value === "string" && /^\s*(?:javascript|vbscript):/i.test(attr.value)) {
+      add("error", node, "active-html", "javascript: URLs aren't allowed in posts");
+    }
+  }
+  if (lower === "iframe") {
+    const src = attribute(node, "src").value;
+    if (typeof src === "string" && !/^https:\/\//i.test(src)) {
+      add("error", node, "active-html", "<iframe> must load an https:// address on another site");
+    }
+  }
   if (/^[A-Z]/.test(name) && !(MDX_COMPONENTS as readonly string[]).includes(name)) {
     add("error", node, "mdx-component", `<${name}> is not a component this blog provides (${MDX_COMPONENTS.map((c) => `<${c}>`).join(", ")}); the build would fail`);
     return;

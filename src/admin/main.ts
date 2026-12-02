@@ -6,6 +6,7 @@ import {
   POST_LIMITS,
   postIdFromPath,
   RESERVED_POST_IDS,
+  slugAdvice,
   slugify,
   toOffsetIsoString,
   type Finding,
@@ -16,11 +17,33 @@ import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddi
 import { formatBytes, ImageRejected, prepareImage, type PreparedImage } from "./images";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
-// Refuse to run framed: the page holds a write token (clickjacking guard;
-// GitHub Pages can't send frame-ancestors / X-Frame-Options headers).
-if (window.top !== window.self) {
-  document.body.textContent = "";
-  throw new Error("admin must not be framed");
+/*
+ * Refuse to run where another page controls this window. The token is
+ * typed here, and every page on this github.io origin (post pages run
+ * Disqus's third-party script) is same-origin with the admin:
+ * - framed: clickjacking (GitHub Pages can't send frame-ancestors);
+ * - opened with window.open(): the opener keeps a handle and could read
+ *   the token field or hook fetch;
+ * - navigated here by a script on another same-origin page (a referrer
+ *   from this origin that isn't the admin itself).
+ * A bookmark, the address bar or a link from another site all pass. This
+ * raises the bar; it can't fully isolate a same-origin page (GitHub Pages
+ * can't send Cross-Origin-Opener-Policy), which is why post bodies may
+ * not carry scripts either (src/lib/content-check.ts).
+ */
+function controlledByAnotherPage(): boolean {
+  if (window.top !== window.self || window.opener !== null) return true;
+  if (!document.referrer) return false;
+  try {
+    const from = new URL(document.referrer);
+    return from.origin === location.origin && !from.pathname.startsWith(location.pathname);
+  } catch {
+    return true;
+  }
+}
+if (controlledByAnotherPage()) {
+  document.body.textContent = "보안을 위해 다른 페이지가 연 창에서는 관리 페이지를 쓸 수 없습니다. 주소창에 직접 입력하거나 북마크로 열어 주세요.";
+  throw new Error("admin must be opened directly");
 }
 
 const TOKEN_KEY = "blog-admin:token";
@@ -793,7 +816,8 @@ function slugFindings(): Finding[] {
   if (slug !== own && posts.some((post) => postIdFromPath(post.file.name) === slug)) {
     return [finding("같은 주소의 글이 이미 있습니다.")];
   }
-  return [];
+  const advice = slugAdvice(slug);
+  return advice ? [{ severity: "warning", line: 0, rule: "slug", message: advice }] : [];
 }
 
 /** Which form field an audit rule is about, for aria-invalid and focus. */

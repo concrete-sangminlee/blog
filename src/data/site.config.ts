@@ -18,6 +18,33 @@ export const NAV_ITEMS = [
 export const SOCIAL = {
   github: "https://github.com/concrete-sangminlee",
   email: "mailto:201612445@snu.ac.kr",
+  /** The owner's homepage, on the same github.io origin. */
+  homepage: "https://concrete-sangminlee.github.io/",
+  scholar: "https://scholar.google.com/citations?user=ogvd_LsAAAAJ",
+  orcid: "https://orcid.org/0000-0002-6822-5252",
+} as const;
+
+/**
+ * The author is the same Person the homepage describes: the blog refers to
+ * its @id instead of declaring a second, poorer entity, so search engines
+ * join the homepage, the blog and the profiles in sameAs.
+ */
+export const AUTHOR = {
+  id: "https://concrete-sangminlee.github.io/#person",
+  name: "Sang Min Lee",
+  alternateName: "이상민",
+  url: SOCIAL.homepage,
+  sameAs: [SOCIAL.scholar, SOCIAL.orcid, SOCIAL.github],
+} as const;
+
+/**
+ * Search-engine ownership codes, emitted as <meta> on the home page when
+ * set: Google Search Console (URL-prefix property for the /blog/ URL) and
+ * Naver Search Advisor. See README "검색 등록".
+ */
+export const VERIFICATION = {
+  google: "",
+  naver: "",
 } as const;
 
 /** Where posts live on GitHub; used by the browser admin at /admin/. */

@@ -2,7 +2,7 @@
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import PageIntro from "@/components/PageIntro.astro";
 import { href } from "@/utils/paths";
-import { formatDateShort } from "@/lib/dates";
+import { formatDateShort, toSiteIso } from "@/lib/dates";
 import { getAllPosts } from "@/utils/posts";
 
 const posts = await getAllPosts();
@@ -47,7 +47,7 @@ const index = JSON.stringify([
           {recent.map((post) => (
             <li>
               <a href={href(`/${post.id}/`)}>{post.data.title}</a>
-              <time datetime={post.data.pubDate.toISOString()}>{formatDateShort(post.data.pubDate)}</time>
+              <time datetime={toSiteIso(post.data.pubDate)}>{formatDateShort(post.data.pubDate)}</time>
             </li>
           ))}
         </ul>

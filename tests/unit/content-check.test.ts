@@ -92,3 +92,20 @@ describe("checkContent: what readers would see literally", () => {
     assert.deepEqual(await rules('<img src="/blog/images/a.png" width="300">'), ["error:image-alt"]);
   });
 });
+
+describe("checkContent: active HTML (posts share an origin with the admin)", () => {
+  it("rejects script, handlers, javascript: URLs and same-site frames", async () => {
+    assert.deepEqual(await rules("<script>alert(1)</script>"), ["error:active-html"]);
+    assert.deepEqual(await rules('<img src="x" alt="a" onerror="alert(1)">'), ["error:active-html"]);
+    assert.deepEqual(await rules("[클릭](javascript:alert(1))"), ["error:active-html"]);
+    assert.deepEqual(await rules('<iframe src="/blog/admin/"></iframe>'), ["error:active-html"]);
+    assert.deepEqual(await rules("<script>{`alert(1)`}</script>", true), ["error:active-html", "error:mdx-expression"]);
+    assert.deepEqual(await rules('<button onClick={() => 1}>x</button>', true), ["error:active-html"]);
+  });
+
+  it("allows ordinary embeds and markup", async () => {
+    assert.deepEqual(await rules('<iframe src="https://www.youtube-nocookie.com/embed/x" title="영상"></iframe>'), []);
+    assert.deepEqual(await rules("<details>\n<summary>더 보기</summary>\n\n본문\n\n</details>"), []);
+    assert.deepEqual(await rules("<kbd>Ctrl</kbd> + <kbd>C</kbd>"), []);
+  });
+});

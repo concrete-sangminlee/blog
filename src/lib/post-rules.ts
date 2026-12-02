@@ -101,6 +101,21 @@ export function postIdFromPath(relativePath: string, frontmatterSlug?: unknown):
     .replace(/\/index$/, "");
 }
 
+/** Longest shared URL path segment (percent-encoded) before we suggest a shorter slug. */
+export const SLUG_ADVICE_BYTES = 80;
+
+/**
+ * Advice for a slug that makes an unwieldy address: every Hangul syllable
+ * is 9 characters once a browser or chat app percent-encodes it, so a
+ * 20-character Korean slug becomes a ~180-character link. A warning, not
+ * an error: Korean slugs work, they just share badly.
+ */
+export function slugAdvice(slug: string): string | null {
+  const encoded = encodeURI(slug).length;
+  if (encoded <= SLUG_ADVICE_BYTES) return null;
+  return `주소가 길어 공유할 때 ${encoded}자로 늘어납니다(한글은 한 글자가 9자로 인코딩됨). 짧은 영문 주소(예: beam-deflection)를 권합니다.`;
+}
+
 /** Top-level paths the site already uses; a post with one of these ids is never built. */
 export const RESERVED_POST_IDS = ["about", "posts", "admin", "og", "images", "404"] as const;
 

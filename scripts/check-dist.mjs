@@ -99,6 +99,8 @@ async function checkUrl(file, raw, attr) {
     return;
   }
   if (url.origin !== SITE) return; // external: not checked offline
+  // The owner's homepage shares the github.io origin; it's another site.
+  if (url.pathname === "/" && !url.search && !url.hash) return;
   if (!url.pathname.startsWith(BASE)) {
     fail(file, `${attr} "${value}" points outside the site base ${BASE}`);
     return;
@@ -161,6 +163,10 @@ async function checkPage(file) {
     const file = await resolveFile(asset);
     if (file) weights[asset.endsWith(".css") ? "css" : "js"] += gz(await readFile(file));
   }
+  // Every named view transition adds a ~2.4 KB style block to <head>; a
+  // list that names all its cards grows by that per post.
+  const transitions = (html.match(/view-transition-name:/g) ?? []).length;
+  if (transitions > 20) fail(rel, `${transitions} view-transition names (each adds a style block); name only the first cards`);
   const jsBudget = isAdmin ? BUDGET.adminJs : BUDGET.js;
   if (weights.html > BUDGET.html) fail(rel, `HTML is ${kb(weights.html)} gzipped (budget ${kb(BUDGET.html)})`);
   if (weights.css > BUDGET.css) fail(rel, `render-blocking CSS is ${kb(weights.css)} gzipped (budget ${kb(BUDGET.css)})`);
