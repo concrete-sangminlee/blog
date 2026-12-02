@@ -5,7 +5,8 @@
  * - every internal link, image, stylesheet and script resolves to a file
  *   in the build, and every `#fragment` points at an id that exists;
  * - every indexable page has one <h1>, a title, a description, a canonical
- *   URL and valid JSON-LD; no page has duplicate ids or images without alt;
+ *   URL and valid JSON-LD; no page has duplicate ids or images without alt,
+ *   and images from public/images carry their width and height;
  * - og:image files exist and PNG cards are exactly 1200×630;
  * - the sitemap lists only pages that exist, and never the admin or 404;
  * - each page stays within a gzipped weight budget for HTML, render-
@@ -138,6 +139,11 @@ async function checkPage(file) {
 
   for (const img of html.matchAll(/<img\b[^>]*>/g)) {
     if (!/\salt=/.test(img[0])) fail(rel, `<img> without alt: ${img[0].slice(0, 80)}`);
+    // Images from public/images get their size at build time; without it
+    // the page reflows as they load and #section links overshoot.
+    if (/\ssrc="\/blog\/images\//.test(img[0]) && !(/\swidth="\d+"/.test(img[0]) && /\sheight="\d+"/.test(img[0]))) {
+      fail(rel, `<img> without width/height: ${img[0].slice(0, 100)}`);
+    }
   }
 
   const gz = (bytes) => gzipSync(bytes).length;

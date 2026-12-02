@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fromHtml } from "hast-util-from-html";
+import { toHtml } from "hast-util-to-html";
+import type { Root } from "hast";
+import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
+import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
+
+type Transformer = (tree: Root, file: { data: Record<string, unknown> }) => unknown;
+
+async function run(html: string, plugins: [(options?: never) => Transformer, unknown?][]): Promise<string> {
+  const tree = fromHtml(html, { fragment: true });
+  for (const [plugin, options] of plugins) await plugin(options as never)(tree, { data: {} });
+  return toHtml(tree);
+}
+
+describe("rehypeImageSize", () => {
+  it("adds width and height to images without them, and leaves the rest alone", async () => {
+    const sizes: Record<string, { width: number; height: number }> = { "/blog/images/a.png": { width: 1600, height: 900 } };
+    const html = await run(
+      '<img src="/blog/images/a.png" alt="a"><img src="/blog/images/a.png" width="10" alt="b"><img src="/blog/images/missing.png" alt="c">',
+      [[rehypeImageSize as never, { sizeOf: async (src: string) => sizes[src] ?? null }]],
+    );
+    assert.match(html, /<img src="\/blog\/images\/a.png" alt="a" width="1600" height="900">/);
+    assert.match(html, /<img src="\/blog\/images\/a.png" width="10" alt="b">/, "an author's size wins");
+    assert.match(html, /<img src="\/blog\/images\/missing.png" alt="c">/);
+  });
+});
+
+describe("localImageSize", () => {
+  it("reads a PNG's size from public/, and returns null outside it", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "blog-img-"));
+    const cwd = process.cwd();
+    try {
+      await mkdir(path.join(dir, "public/images/post"), { recursive: true });
+      // A 3x2 PNG header is all the size reader needs.
+      const png = Buffer.alloc(33);
+      Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(png, 0);
+      png.writeUInt32BE(3, 16);
+      png.writeUInt32BE(2, 20);
+      await writeFile(path.join(dir, "public/images/post/x y.png"), png);
+      process.chdir(dir);
+      const { localImageSize } = await import("../../src/utils/local-image-size.ts");
+      assert.deepEqual(await localImageSize("/blog/images/post/x%20y.png", "/blog/"), { width: 3, height: 2 });
+      assert.equal(await localImageSize("/blog/images/post/none.png", "/blog/"), null);
+      assert.equal(await localImageSize("/blog/../../etc/passwd", "/blog/"), null);
+      assert.equal(await localImageSize("https://example.com/a.png", "/blog/"), null);
+    } finally {
+      process.chdir(cwd);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("rehypeProse links", () => {
+  it("recognises links to files on this site", () => {
+    for (const href of ["/blog/images/slides.pdf", "/blog/data/run.csv?v=2", "files/model.ipynb#cell"]) assert.ok(isLocalFile(href), href);
+    for (const href of ["/blog/post/", "/blog/post/index.html", "https://example.com/a.pdf", "//cdn.example.com/a.pdf", "#fig.png", "mailto:a@b.c"]) {
+      assert.ok(!isLocalFile(href), href);
+    }
+  });
+
+  it("keeps file links out of prefetch and the client router", async () => {
+    const html = await run('<a href="/blog/images/slides.pdf">PDF</a><a href="/blog/other/">post</a>', [[rehypeProse as never]]);
+    assert.match(html, /<a href="\/blog\/images\/slides.pdf" data-astro-prefetch="false" data-astro-reload="">PDF<\/a>/);
+    assert.match(html, /<a href="\/blog\/other\/">post<\/a>/);
+  });
+});

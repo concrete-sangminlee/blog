@@ -281,6 +281,19 @@ const currentPath = Astro.url.pathname;
         mobileMenuBtn!.focus();
       }
     }, { signal });
+
+    // The open menu is a fixed panel over the article: tapping elsewhere,
+    // tabbing out of the header or widening to the desktop nav closes it.
+    document.addEventListener("pointerdown", (e) => {
+      if (isOpen && !header!.contains(e.target as Node)) setMobileMenu(false);
+    }, { signal });
+    header.addEventListener("focusout", (e) => {
+      const next = e.relatedTarget as Node | null;
+      if (isOpen && next && !header!.contains(next)) setMobileMenu(false);
+    }, { signal });
+    window.matchMedia("(min-width: 768px)").addEventListener("change", (e) => {
+      if (e.matches && isOpen) setMobileMenu(false);
+    }, { signal });
   }
 
   initHeader();

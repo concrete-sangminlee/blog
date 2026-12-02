@@ -422,6 +422,86 @@ describe("fixture site in a browser", () => {
     await forced.context().close();
   });
 
+  it("lands on a #section in another post after a client-side navigation", async () => {
+    for (const viewport of [{ width: 1360, height: 900 }, { width: 390, height: 844 }]) {
+      const { page } = await open("/blog/plain-markdown-post/", { viewport });
+      await page.locator('.prose a[href^="/blog/structural-analysis-notes/#"]').click();
+      await page.waitForURL("**/structural-analysis-notes/**");
+      // Let the smooth scroll and any late style application settle.
+      await page.waitForTimeout(1500);
+      const top = await page.evaluate(() => document.getElementById("결과-비교").getBoundingClientRect().top);
+      assert.ok(top > 40 && top < 160, `@${viewport.width}px the heading is at ${Math.round(top)}px`);
+      await page.context().close();
+    }
+  });
+
+  it("keeps the reading position when Tab follows a click in the article", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 900, height: 800 } });
+    await page.locator("#결과-비교").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => window.scrollY);
+    await page.locator(".prose p", { hasText: "요소 수를 늘리면" }).click();
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => window.scrollY);
+    assert.ok(after >= before - 50, `scrolled from ${before} to ${after}`);
+    await page.context().close();
+  });
+
+  it("closes the phone menu when the reader taps or tabs away", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
+    const button = page.locator("#mobile-menu-btn");
+    await button.click();
+    assert.equal(await button.getAttribute("aria-expanded"), "true");
+    await page.locator(".prose p").first().tap();
+    assert.equal(await button.getAttribute("aria-expanded"), "false", "a tap outside closes it");
+    await button.click();
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+    assert.equal(await button.getAttribute("aria-expanded"), "false", "focus leaving the header closes it");
+    await page.context().close();
+  });
+
+  it("highlights the TOC entry the reader clicked, even at the bottom of a tall page", async () => {
+    const { page } = await open("/blog/attention-basics/", { viewport: { width: 1024, height: 1366 } });
+    const slugs = await page.locator(".toc-sticky [data-toc-slug]").evaluateAll((links) => links.map((a) => a.dataset.tocSlug));
+    for (const slug of slugs) {
+      await page.locator(`.toc-sticky [data-toc-slug="${slug}"]`).click();
+      await page.waitForTimeout(900);
+      assert.equal(await page.locator('.toc-sticky [aria-current="location"]').getAttribute("data-toc-slug"), slug);
+    }
+    await page.context().close();
+  });
+
+  it("explains blocked comments, and stays lazy after Disqus has loaded once", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    await page.route(/disqus\.com/, (route) => route.abort());
+    await page.locator("#comments").scrollIntoViewIfNeeded();
+    const status = page.locator("#comments-status");
+    await status.getByRole("button", { name: "다시 시도" }).waitFor();
+    assert.match(await status.innerText(), /불러오지 못했습니다/);
+    await page.context().close();
+
+    // A stub embed.js that renders a thread and counts resets.
+    const { page: lazy } = await open("/blog/structural-analysis-notes/");
+    await lazy.route(/disqus\.com\/embed\.js/, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: "window.__resets=0;window.DISQUS={reset(){window.__resets++;document.getElementById('disqus_thread').innerHTML='<iframe title=\\'Disqus\\'></iframe>'}};document.getElementById('disqus_thread').innerHTML='<iframe title=\\'Disqus\\'></iframe>';",
+      }),
+    );
+    await lazy.locator("#comments").scrollIntoViewIfNeeded();
+    await lazy.waitForFunction(() => window.DISQUS !== undefined);
+    assert.equal(await lazy.locator("#comments-status").innerText(), "", "loaded: no status message");
+    await lazy.evaluate(() => window.scrollTo(0, 0));
+    await lazy.locator('a[href="/blog/attention-basics/"]').first().click();
+    await lazy.waitForURL("**/attention-basics/");
+    await lazy.waitForTimeout(500);
+    assert.equal(await lazy.evaluate(() => window.__resets), 0, "the next post does not contact Disqus at page open");
+    await lazy.locator("#comments").scrollIntoViewIfNeeded();
+    await lazy.waitForFunction(() => window.__resets === 1);
+    await lazy.context().close();
+  });
+
   it("navigates between posts with the client router and keeps scripts alive", async () => {
     const { page, problems } = await open("/blog/posts/");
     await page.locator('a[href="/blog/attention-basics/"]').first().click();

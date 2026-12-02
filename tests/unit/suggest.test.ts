@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { closestPost, editDistance, requestedSlug } from "../../src/lib/suggest.ts";
+import { closestPost, editDistance, requestedSegments, requestedSlug } from "../../src/lib/suggest.ts";
 
 const posts = [
   { id: "structural-analysis-notes", title: "단순보 처짐" },
@@ -23,7 +23,14 @@ describe("requestedSlug", () => {
     assert.equal(requestedSlug("/blog/%EA%B5%AC%EC%A1%B0-%ED%95%B4%EC%84%9D/", "/blog/"), "구조-해석");
     assert.equal(requestedSlug("/blog/old/path/Attention_Basics.html", "/blog/"), "attention-basics");
     assert.equal(requestedSlug("/blog/", "/blog/"), "");
-    assert.equal(requestedSlug("/blog/%E0%A4%A/", "/blog/"), "%e0%a4%a");
+    // Cut off inside an escape: decode what is complete.
+    assert.equal(requestedSlug("/blog/%E0%A4%A/", "/blog/"), "");
+    assert.equal(requestedSlug("/blog/%ED%95%9C%EA%B8%80-%EC%8A%AC%EB%9F%AC%EA", "/blog/"), "한글-슬러");
+  });
+
+  it("returns every segment, last first", () => {
+    assert.deepEqual(requestedSegments("/blog/attention-basics/amp/", "/blog/"), ["amp", "attention-basics"]);
+    assert.deepEqual(requestedSegments("/blog/posts/attention-basics/", "/blog/"), ["attention-basics", "posts"]);
   });
 });
 
@@ -33,6 +40,14 @@ describe("closestPost", () => {
     assert.equal(closestPost("structual-analysis-note", posts)?.id, "structural-analysis-notes");
     assert.equal(closestPost("structural", posts)?.id, "structural-analysis-notes");
     assert.equal(closestPost("구조-해석", posts)?.id, "구조-해석-입문");
+  });
+
+  it("looks at every segment and prefers near-exact spellings to substrings", () => {
+    const withPages = [...posts, { id: "mixedcase-post", title: "x" }, { id: "posts", title: "전체 글" }, { id: "about", title: "소개" }];
+    assert.equal(closestPost(requestedSegments("/blog/attention-basics/2/", "/blog/"), withPages)?.id, "attention-basics");
+    assert.equal(closestPost(requestedSegments("/blog/About/", "/blog/"), withPages)?.id, "about");
+    assert.equal(closestPost(requestedSegments("/blog/post/", "/blog/"), withPages)?.id, "posts");
+    assert.equal(closestPost(requestedSegments("/blog/%EA%B5%AC%EC%A1%B0-%ED%95%B4%EC%84", "/blog/"), withPages)?.id, "구조-해석-입문");
   });
 
   it("stays quiet when nothing is close", () => {

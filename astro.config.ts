@@ -10,6 +10,8 @@ import rehypeKatex from "rehype-katex";
 import rehypeProse from "./src/lib/markdown/rehype-prose.ts";
 import remarkMathFlag from "./src/lib/markdown/remark-math-flag.ts";
 import rehypeKatexStrict from "./src/lib/markdown/rehype-katex-strict.ts";
+import rehypeImageSize from "./src/lib/markdown/rehype-image-size.ts";
+import { localImageSize } from "./src/utils/local-image-size.ts";
 import { codeBlockLabels } from "./src/lib/markdown/ec-code-labels.ts";
 import { postLastModified } from "./src/lib/sitemap.ts";
 
@@ -47,6 +49,11 @@ export default defineConfig({
       // light/dark pair whose light half could never be shown.
       themes: ["vitesse-dark"],
       defaultLocale: "ko",
+      // Inline the code-block styles instead of a <link> inside <body>:
+      // the client router only waits for stylesheets in <head>, so it
+      // scrolled to a #section against unstyled (~420px taller) code and
+      // overshot. Costs ~4 KB gzip on pages with code.
+      emitExternalStylesheet: false,
       shiki: {
         // Fence names people write that Shiki knows under another name;
         // unknown names silently render as plain text.
@@ -104,7 +111,15 @@ export default defineConfig({
       // and reuses the collected text for its permalink labels.
       // rehypeKatexStrict turns TeX that KaTeX can't render into a build
       // error instead of red source text on the live page.
-      rehypePlugins: [rehypeHeadingIds, rehypeKatex, rehypeKatexStrict, rehypeProse],
+      // rehypeImageSize reads each /blog/images/ file's size so the page
+      // doesn't reflow (and #section links don't overshoot) as images load.
+      rehypePlugins: [
+        rehypeHeadingIds,
+        rehypeKatex,
+        rehypeKatexStrict,
+        [rehypeImageSize, { sizeOf: (src: string) => localImageSize(src, BASE) }],
+        rehypeProse,
+      ],
       remarkRehype: {
         footnoteLabel: "각주",
         footnoteBackLabel: (referenceIndex: number, rereferenceIndex: number) =>

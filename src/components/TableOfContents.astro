@@ -51,7 +51,9 @@ const { headings, variant } = Astro.props;
     max-height: calc(100vh - 8rem - env(safe-area-inset-top));
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: none;
+    /* A thin visible scrollbar hints that a long TOC continues. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-hover) transparent;
   }
 
   .toc-list {
@@ -166,17 +168,42 @@ const { headings, variant } = Astro.props;
         if (heading.getBoundingClientRect().top <= threshold) active = heading;
         else break;
       }
-      // At the very bottom, the last section is active even if its heading
-      // never reached the threshold.
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
-        active = headings[headings.length - 1];
-      }
+      // Near the end of a post, later headings can never scroll up to the
+      // threshold. The section the reader jumped to (the URL hash) wins
+      // while it is on screen but out of reach; otherwise, at the very
+      // bottom, the last section is active.
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      const wanted = decodeURIComponent(location.hash.slice(1));
+      const pinned = headings.find((h) => {
+        if (h.id !== wanted) return false;
+        const top = h.getBoundingClientRect().top;
+        const unreachable = window.scrollY + (top - threshold) > maxScroll + 2;
+        return unreachable && top >= 0 && top < window.innerHeight;
+      });
+      if (pinned) active = pinned;
+      else if (window.scrollY >= maxScroll - 2) active = headings[headings.length - 1];
       const id = active?.id ?? null;
       if (id === current) return;
       current = id;
       for (const link of links) {
-        if (link.dataset["tocSlug"] === id) link.setAttribute("aria-current", "location");
-        else link.removeAttribute("aria-current");
+        if (link.dataset["tocSlug"] === id) {
+          link.setAttribute("aria-current", "location");
+          revealInSidebar(link);
+        } else {
+          link.removeAttribute("aria-current");
+        }
+      }
+    }
+
+    // Keep the highlighted entry visible inside a long sticky sidebar TOC
+    // by scrolling the TOC itself, never the page.
+    function revealInSidebar(link: HTMLElement) {
+      const box = link.closest<HTMLElement>(".toc-sticky");
+      if (!box || box.scrollHeight <= box.clientHeight) return;
+      const l = link.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (l.top < b.top || l.bottom > b.bottom) {
+        box.scrollTop += l.top - b.top - box.clientHeight / 2 + l.height / 2;
       }
     }
 
@@ -185,6 +212,14 @@ const { headings, variant } = Astro.props;
     };
     window.addEventListener("scroll", schedule, { passive: true, signal });
     window.addEventListener("resize", schedule, { passive: true, signal });
+    // A jump to a section that is already on screen (the page is at its
+    // bottom) scrolls nothing, and the router's pushState fires no
+    // hashchange, so re-evaluate after any TOC click and on history moves.
+    window.addEventListener("hashchange", schedule, { signal });
+    window.addEventListener("popstate", schedule, { signal });
+    for (const link of links) {
+      link.addEventListener("click", () => window.setTimeout(schedule, 50), { signal });
+    }
     signal.addEventListener("abort", () => cancelAnimationFrame(frame));
 
     // Collapse the inline TOC after a jump so the section isn't hidden

@@ -9,7 +9,12 @@ const { identifier, url, title } = Astro.props;
 ---
 
 <section class="mt-16" id="comments" aria-labelledby="post-comments-heading">
-  <h2 id="post-comments-heading" class="heading-section mb-6 text-lg">댓글</h2>
+  <h2 id="post-comments-heading" class="heading-section mb-3 text-lg">댓글</h2>
+  <p class="comments-note">
+    댓글은 제3자 서비스인 Disqus로 제공되며, 이 영역에 가까워졌을 때만 불러옵니다.
+    <a href="https://help.disqus.com/en/articles/1717103-disqus-privacy-policy" rel="noopener noreferrer" lang="en">Disqus privacy policy</a>
+  </p>
+  <div id="comments-status" class="comments-status" role="status"></div>
   <div
     id="disqus_thread"
     data-disqus-identifier={identifier}
@@ -17,6 +22,43 @@ const { identifier, url, title } = Astro.props;
     data-disqus-title={title}
   ></div>
 </section>
+
+<style>
+  .comments-note {
+    margin: 0 0 1.5rem;
+    font-size: 0.8rem;
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+
+  .comments-note a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .comments-status:empty {
+    display: none;
+  }
+
+  .comments-status {
+    padding: 1rem 1.25rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    border: 1px dashed var(--border-hover);
+    border-radius: 0.5rem;
+  }
+
+  .comments-status :global(button) {
+    margin-left: 0.5rem;
+    padding: 0.2rem 0.7rem;
+    font: inherit;
+    color: var(--accent);
+    background: transparent;
+    border: 1px solid var(--border-hover);
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+</style>
 
 <script>
   const DISQUS_SHORTNAME = "sangminlee-blog";
@@ -53,9 +95,61 @@ const { identifier, url, title } = Astro.props;
     };
   }
 
+  const LOAD_TIMEOUT_MS = 15000;
+  let watchdog = 0;
+  let threadObserver: MutationObserver | null = null;
+
+  function setStatus(message: string, retry = false) {
+    const status = document.getElementById("comments-status");
+    if (!status) return;
+    status.textContent = message;
+    if (retry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "다시 시도";
+      button.addEventListener("click", () => {
+        document.querySelectorAll('script[src$=".disqus.com/embed.js"]').forEach((el) => el.remove());
+        delete dw.DISQUS;
+        loadDisqusScript();
+      });
+      status.append(button);
+    }
+  }
+
+  // The thread counts as loaded once Disqus puts its iframe in the
+  // container; until then show progress, and explain a failure (a content
+  // blocker or no network) instead of leaving a bare heading.
+  function watchThread() {
+    const container = document.getElementById("disqus_thread");
+    if (!container) return;
+    threadObserver?.disconnect();
+    window.clearTimeout(watchdog);
+    const done = () => {
+      threadObserver?.disconnect();
+      threadObserver = null;
+      window.clearTimeout(watchdog);
+      setStatus("");
+    };
+    if (container.querySelector("iframe")) return done();
+    setStatus("댓글을 불러오는 중입니다…");
+    threadObserver = new MutationObserver(() => {
+      if (container.querySelector("iframe")) done();
+    });
+    threadObserver.observe(container, { childList: true, subtree: true });
+    watchdog = window.setTimeout(fail, LOAD_TIMEOUT_MS);
+  }
+
+  function fail() {
+    threadObserver?.disconnect();
+    threadObserver = null;
+    window.clearTimeout(watchdog);
+    setStatus("댓글을 불러오지 못했습니다. 광고·추적 차단 기능이나 네트워크가 Disqus를 막고 있을 수 있습니다.", true);
+  }
+
   function loadDisqusScript() {
     const cfg = readPageConfig();
     if (!cfg) return;
+    watchThread();
 
     // Set initial config for first load
     dw.disqus_config = function () {
@@ -80,31 +174,27 @@ const { identifier, url, title } = Astro.props;
     const s = document.createElement("script");
     s.src = `https://${DISQUS_SHORTNAME}.disqus.com/embed.js`;
     s.setAttribute("data-timestamp", String(Date.now()));
+    s.addEventListener("error", fail);
     (document.head || document.body).appendChild(s);
   }
 
   let activeObserver: IntersectionObserver | null = null;
 
   function initLazyDisqus() {
-    const container = document.getElementById("disqus_thread");
-    if (!container) return;
-
     // Drop any observer left watching the previous post's container so we
     // don't leak one per client-side navigation.
     activeObserver?.disconnect();
     activeObserver = null;
+    threadObserver?.disconnect();
+    window.clearTimeout(watchdog);
 
-    // If DISQUS is already loaded (from a previous page), reset immediately on
-    // this new post. Users who navigated here via the client router expect the
-    // comments to reflect the current post without needing to scroll.
-    if (dw.DISQUS) {
-      loadDisqusScript();
-      return;
-    }
+    const container = document.getElementById("disqus_thread");
+    if (!container) return;
 
-    // First-time load: wait until the comments section is close to the
-    // viewport so the embed.js fetch and thread render happen only for
-    // readers who actually reach the end of the post.
+    // Wait until the comments section is close to the viewport so Disqus
+    // is contacted only for readers who reach the end of the post. This
+    // holds after a first load too: a later post resets the existing
+    // DISQUS instance only once its own comments come near.
     activeObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
