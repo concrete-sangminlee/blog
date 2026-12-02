@@ -95,6 +95,20 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 
 본문용 Pretendard는 `@font-face` 규칙만 `src/styles/vendor/pretendard.css`로 포함하고 폰트 파일은 jsDelivr에서 필요한 조각만 받습니다(제3자 CSS가 첫 화면을 막지 않도록). 버전을 올릴 때는 `scripts/vendor-pretendard.mjs`의 `VERSION`을 바꾸고 다시 실행하세요.
 
+## 검색 등록
+
+블로그는 홈페이지(`concrete-sangminlee.github.io`)와 같은 주소 아래 있어서, 검색 엔진은 **홈페이지 저장소의 `robots.txt`** 만 읽습니다(이 저장소의 `public/robots.txt`는 참고용). 한 번만 하면 됩니다.
+
+1. 홈페이지 저장소의 `robots.txt`에 한 줄을 추가합니다.
+   ```
+   Sitemap: https://concrete-sangminlee.github.io/blog/sitemap-index.xml
+   ```
+2. [Google Search Console](https://search.google.com/search-console)에서 URL 접두어 속성 `https://concrete-sangminlee.github.io/blog/`를 추가하고, "HTML 태그" 확인 코드(`content="…"` 값)를 `src/data/site.config.ts`의 `VERIFICATION.google`에 넣어 배포한 뒤 확인을 누릅니다. 이어서 `sitemap-index.xml`을 제출합니다.
+3. [네이버 서치어드바이저](https://searchadvisor.naver.com)는 사이트 단위(`https://concrete-sangminlee.github.io`)로 등록하므로, 확인 태그는 홈페이지 쪽에 넣는 것이 확실합니다. 블로그 홈에 넣어야 하면 `VERIFICATION.naver`를 쓰세요. 등록 뒤 "요청 → 사이트맵 제출"에 위 주소를 넣습니다.
+4. 홈페이지 메뉴에 블로그 링크를 하나 두면, 검색 엔진이 블로그를 더 빨리 찾습니다(블로그 쪽에서는 소개 페이지와 푸터가 홈페이지로 연결됩니다).
+
+글이 하나도 없는 동안에는 `/posts/`가 검색에서 빠져 있고(`noindex`, sitemap 제외), 첫 글을 발행하면 자동으로 다시 들어갑니다.
+
 ## Admin
 
 브라우저에서 `/blog/admin/`으로 접속해 GitHub 토큰을 넣으면 글을 쓰고 고칠 수 있습니다. 저장은 GitHub API로 `main`에 바로 커밋됩니다.

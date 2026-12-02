@@ -2,7 +2,8 @@
 import "@/styles/global.css";
 import "@/styles/typography.css";
 import katexStylesheet from "katex/dist/katex-swap.min.css?url";
-import { SITE, SOCIAL } from "@/data/site.config";
+import { SITE, AUTHOR, VERIFICATION } from "@/data/site.config";
+import { toSiteIso } from "@/lib/dates";
 import { href } from "@/utils/paths";
 import {
   getDefaultSocialImage,
@@ -22,6 +23,10 @@ export interface Props {
   tags?: readonly string[] | undefined;
   readingMinutes?: number | undefined;
   noIndex?: boolean | undefined;
+  /** Full <title> when "<title> | <site>" isn't right (the home page). */
+  documentTitle?: string | undefined;
+  /** Extra JSON-LD nodes for this page (e.g. the about page's ProfilePage). */
+  schema?: readonly Record<string, unknown>[] | undefined;
 }
 
 const {
@@ -36,12 +41,13 @@ const {
   tags,
   readingMinutes,
   noIndex = false,
+  documentTitle,
+  schema = [],
 } = Astro.props;
 
 const site = Astro.site ?? new URL(import.meta.env.SITE);
 const canonicalURL = new URL(Astro.url.pathname, site);
 const homeURL = new URL(href("/"), site).toString();
-const aboutURL = new URL(href("/about/"), site).toString();
 const socialImageURL = new URL(image ?? getDefaultSocialImage(), site);
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
@@ -57,17 +63,21 @@ const socialImageType = IMAGE_TYPES[socialImageExt];
 // Only the generated cards are known to be 1200×630; an author's own cover
 // image (e.g. a 1600 px WebP from the admin) must not claim that size.
 const isGeneratedCard = socialImageURL.pathname.startsWith(href("/og/"));
-const socialImageAlt = imageAlt ?? `${title} 대표 이미지`;
-const fullTitle = title === SITE.title ? title : `${title} | ${SITE.title}`;
+// Without a page image the default card is used, which shows the site name,
+// not this page's title.
+const socialImageAlt = imageAlt ?? (image ? `${title} 대표 이미지` : `${SITE.title} 소셜 카드`);
+const fullTitle = documentTitle ?? (title === SITE.title ? title : `${title} | ${SITE.title}`);
+const isHome = Astro.url.pathname === href("/");
 // Open Graph wants language_TERRITORY ("ko_KR"), not a BCP 47 tag.
 const ogLocale = SITE.lang.replace("-", "_");
 
 const author = {
   "@type": "Person",
-  "@id": `${aboutURL}#person`,
-  name: SITE.author,
-  url: aboutURL,
-  sameAs: [SOCIAL.github],
+  "@id": AUTHOR.id,
+  name: AUTHOR.name,
+  alternateName: AUTHOR.alternateName,
+  url: AUTHOR.url,
+  sameAs: [...AUTHOR.sameAs],
 };
 
 const website = {
@@ -95,9 +105,9 @@ const graph =
             url: socialImageURL.toString(),
             ...(isGeneratedCard && { width: SOCIAL_IMAGE_WIDTH, height: SOCIAL_IMAGE_HEIGHT }),
           },
-          ...(publishedTime && { datePublished: publishedTime.toISOString() }),
+          ...(publishedTime && { datePublished: toSiteIso(publishedTime) }),
           ...((modifiedTime ?? publishedTime) && {
-            dateModified: (modifiedTime ?? publishedTime)!.toISOString(),
+            dateModified: toSiteIso((modifiedTime ?? publishedTime)!),
           }),
           ...(tags && tags.length > 0 && { keywords: [...tags] }),
           ...(readingMinutes && { timeRequired: `PT${readingMinutes}M` }),
@@ -116,7 +126,7 @@ const graph =
         website,
         author,
       ]
-    : [website, author];
+    : [website, author, ...schema];
 
 // Escape "<" so a title containing "</script>" can't break out of the tag.
 const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(
@@ -127,7 +137,15 @@ const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": grap
 
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-{noIndex && <meta name="robots" content="noindex, follow" />}
+{noIndex ? <meta name="robots" content="noindex, follow" /> : <meta name="robots" content="max-image-preview:large" />}
+<!-- What reader pages can usefully restrict from a <meta> CSP: plugins and
+     <base>. script-src can't be pinned (inline module scripts, Disqus's
+     changing hosts) and frame-ancestors is ignored in <meta>; the admin
+     page has its own strict policy. -->
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'" />
+<meta name="referrer" content="strict-origin-when-cross-origin" />
+{isHome && VERIFICATION.google && <meta name="google-site-verification" content={VERIFICATION.google} />}
+{isHome && VERIFICATION.naver && <meta name="naver-site-verification" content={VERIFICATION.naver} />}
 
 <!-- The site is dark-only, so browser UI should use the dark palette too. -->
 <meta name="color-scheme" content="dark" />
@@ -143,13 +161,13 @@ const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": grap
 
 <title>{fullTitle}</title>
 <meta name="description" content={description} />
-<meta name="author" content={SITE.author} />
+<meta name="author" content={AUTHOR.name} />
 
 {!noIndex && (
   <>
     <meta property="og:type" content={ogType} />
     <meta property="og:url" content={canonicalURL} />
-    <meta property="og:title" content={fullTitle} />
+    <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={socialImageURL} />
     <meta property="og:image:secure_url" content={socialImageURL} />
@@ -170,9 +188,9 @@ const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": grap
 
 {!noIndex && ogType === "article" && (
   <>
-    {publishedTime && <meta property="article:published_time" content={publishedTime.toISOString()} />}
-    {modifiedTime && <meta property="article:modified_time" content={modifiedTime.toISOString()} />}
-    <meta property="article:author" content={aboutURL} />
+    {publishedTime && <meta property="article:published_time" content={toSiteIso(publishedTime)} />}
+    {modifiedTime && <meta property="article:modified_time" content={toSiteIso(modifiedTime)} />}
+    <meta property="article:author" content={AUTHOR.url} />
     {tags?.map((tag) => <meta property="article:tag" content={tag} />)}
   </>
 )}

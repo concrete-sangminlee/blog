@@ -23,7 +23,7 @@ updates:
       expressive-code:
         patterns: ["astro-expressive-code", "@expressive-code/*"]
       markdown:
-        patterns: ["remark-*", "rehype-*", "katex", "unist-*", "hast-*", "@types/hast", "marked", "yaml"]
+        patterns: ["remark-*", "rehype-*", "katex", "unist-*", "hast-*", "@types/hast", "marked", "marked-*", "yaml"]
       tooling:
         dependency-type: development
       fonts-and-images:

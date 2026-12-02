@@ -1,10 +1,18 @@
 ---
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import PageIntro from "@/components/PageIntro.astro";
-import { SOCIAL } from "@/data/site.config";
+import { AUTHOR, SOCIAL } from "@/data/site.config";
+
+// This page is a profile of the homepage's Person (same @id).
+const profile = {
+  "@type": "ProfilePage",
+  "@id": new URL(Astro.url.pathname, Astro.site).toString(),
+  url: new URL(Astro.url.pathname, Astro.site).toString(),
+  mainEntity: { "@id": AUTHOR.id },
+};
 ---
 
-<BaseLayout title="소개" description="서울대학교 협동과정 인공지능전공 박사과정 이상민의 연락처.">
+<BaseLayout title="소개" description="서울대학교 협동과정 인공지능전공 박사과정 이상민의 연락처." schema={[profile]}>
   <section class="max-w-2xl" aria-labelledby="about-heading">
     <PageIntro
       headingId="about-heading"
@@ -15,8 +23,14 @@ import { SOCIAL } from "@/data/site.config";
     <div class="prose">
       <h2>연락</h2>
       <p>
+        홈페이지: <a href={SOCIAL.homepage} rel="me">concrete-sangminlee.github.io</a><br />
         GitHub: <a href={SOCIAL.github} target="_blank" rel="noopener noreferrer me">@concrete-sangminlee<span class="sr-only"> (GitHub, 새 탭에서 열림)</span></a><br />
         이메일: <a href={SOCIAL.email} rel="me">201612445@snu.ac.kr</a>
+      </p>
+      <h2>연구</h2>
+      <p>
+        <a href={SOCIAL.scholar} rel="me">Google Scholar</a> ·
+        <a href={SOCIAL.orcid} rel="me">ORCID</a>
       </p>
     </div>
   </section>

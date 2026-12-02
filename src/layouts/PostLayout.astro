@@ -10,7 +10,7 @@ import Callout from "@/components/mdx/Callout.astro";
 import Figure from "@/components/mdx/Figure.astro";
 import { getAllPosts, relatedPosts, type BlogPost } from "@/utils/posts";
 import { getPostSocialImage, getPostSocialImageAlt } from "@/utils/social-image";
-import { formatDateLong } from "@/lib/dates";
+import { formatDateLong, toSiteIso } from "@/lib/dates";
 import { getReadingMinutes } from "@/lib/reading-time";
 import { FOOTNOTE_LABEL_ID, headingDisplayText } from "@/lib/markdown/rehype-prose";
 
@@ -90,10 +90,10 @@ const readingMinutes = getReadingMinutes(body);
           starts or ends with a stray separator. */}
       <div class="post-meta text-muted-sm mt-4">
         <div class="post-meta-row">
-          <time datetime={pubDate.toISOString()}>{formatDateLong(pubDate)}</time>
+          <time datetime={toSiteIso(pubDate)}>{formatDateLong(pubDate)}</time>
           {updatedDate && (
             <span>
-              {"수정\u00a0"}<time datetime={updatedDate.toISOString()}>{formatDateLong(updatedDate)}</time>
+              {"수정\u00a0"}<time datetime={toSiteIso(updatedDate)}>{formatDateLong(updatedDate)}</time>
             </span>
           )}
           <ReadingTime content={body} />

@@ -1,6 +1,6 @@
 ---
 import { href } from "@/utils/paths";
-import { formatDateShort } from "@/lib/dates";
+import { formatDateShort, toSiteIso } from "@/lib/dates";
 import type { BlogPost } from "@/utils/posts";
 
 interface Props {
@@ -18,7 +18,7 @@ const { posts } = Astro.props;
         <li>
           <a href={href(`/${post.id}/`)} class="related-link">
             <span class="related-name">{post.data.title}</span>
-            <time class="related-date" datetime={post.data.pubDate.toISOString()}>
+            <time class="related-date" datetime={toSiteIso(post.data.pubDate)}>
               {formatDateShort(post.data.pubDate)}
             </time>
           </a>

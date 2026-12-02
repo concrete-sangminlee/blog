@@ -5,12 +5,13 @@ import PageIntro from "@/components/PageIntro.astro";
 interface Props {
   title: string;
   description: string;
+  noIndex?: boolean;
 }
 
-const { title, description } = Astro.props;
+const { title, description, noIndex = false } = Astro.props;
 ---
 
-<BaseLayout title={title} description={description}>
+<BaseLayout title={title} description={description} noIndex={noIndex}>
   <PageIntro title={title} description={description} />
 
   <slot />

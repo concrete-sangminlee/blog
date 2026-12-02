@@ -779,6 +779,27 @@ describe("admin", () => {
     assert.ok(!image.bytes.includes(Buffer.from("Exif")), "no EXIF in the committed file");
   });
 
+  it("refuses to run in a window another page opened or navigated", async () => {
+    // A script on a post page (e.g. Disqus) keeping a handle to the admin
+    // could read the token as it is typed.
+    const opener = await page.context().newPage();
+    await opener.goto(`${server.origin}/blog/`);
+    const [popup] = await Promise.all([
+      opener.waitForEvent("popup"),
+      opener.evaluate(() => void window.open("/blog/admin/")),
+    ]);
+    await popup.waitForLoadState();
+    assert.match(await popup.locator("body").textContent(), /다른 페이지가 연 창/);
+    assert.equal(await popup.locator("#token-input").count(), 0);
+
+    // Even with the opener link cut, arriving from another page of the site is refused.
+    await opener.evaluate(() => (location.href = "/blog/admin/"));
+    await opener.waitForURL("**/blog/admin/");
+    assert.match(await opener.locator("body").textContent(), /다른 페이지가 연 창/);
+    await opener.close();
+    await popup.close();
+  });
+
   it("never puts the token in Web Storage, and removes tokens older versions stored", async () => {
     // Web Storage is shared with every page on the github.io origin, including
     // post pages running Disqus's third-party script.

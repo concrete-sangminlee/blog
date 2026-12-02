@@ -90,13 +90,15 @@ export default defineConfig({
     }),
     mdx(),
     sitemap({
-      filter: (page) => !page.includes("/admin/"),
+      // The post list has nothing to index until the first post exists.
+      filter: (page) => !page.includes("/admin/") && !(postDates.size === 0 && page.endsWith(`${BASE}posts/`)),
       // <lastmod> from frontmatter: a post's updatedDate (else pubDate);
       // the home and list pages change whenever the newest post does.
       serialize(item) {
         const pathname = new URL(item.url).pathname;
         const listing = pathname === BASE || pathname === `${BASE}posts/`;
         const lastmod = postDates.get(pathname) ?? (listing ? newestPost : undefined);
+        // The sitemap integration normalises lastmod to UTC anyway.
         return lastmod ? { ...item, lastmod: lastmod.toISOString() } : item;
       },
     }),

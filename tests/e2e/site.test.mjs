@@ -74,11 +74,37 @@ describe("fixture build output", () => {
     const graph = jsonLd(html);
     const article = graph.find((node) => node["@type"] === "BlogPosting");
     assert.equal(article.headline, "단순보 처짐 계산을 코드로 검증하기");
-    assert.equal(article.datePublished, "2026-03-02T00:30:00.000Z");
-    assert.equal(article.dateModified, "2026-03-10T12:00:00.000Z");
+    // In the author's zone, so the date part matches the visible date.
+    assert.equal(article.datePublished, "2026-03-02T09:30:00+09:00");
+    assert.equal(article.dateModified, "2026-03-10T21:00:00+09:00");
+    assert.match(html, /<time datetime="2026-03-02T09:30:00\+09:00"[^>]*>2026년 3월 2일<\/time>/);
+    assert.match(html, /<meta property="og:title" content="단순보 처짐 계산을 코드로 검증하기">/, "og:site_name already carries the site name");
+    assert.match(html, /<meta name="robots" content="max-image-preview:large">/);
+    // The author is the homepage's Person, not a second entity.
+    const person = graph.find((node) => node["@type"] === "Person");
+    assert.equal(person["@id"], "https://concrete-sangminlee.github.io/#person");
+    assert.equal(article.author["@id"], person["@id"]);
+    assert.ok(person.sameAs.some((url) => url.startsWith("https://orcid.org/")));
     assert.deepEqual(article.keywords, ["구조공학", "수치해석"]);
     assert.match(article.timeRequired, /^PT\d+M$/);
     assert.ok(graph.some((node) => node["@type"] === "BreadcrumbList"));
+  });
+
+  it("makes the about page the homepage Person's profile and links the homepage", async () => {
+    const about = await read("about/index.html");
+    assert.match(about, /<a href="https:\/\/concrete-sangminlee\.github\.io\/" rel="me">/);
+    const profile = jsonLd(about).find((node) => node["@type"] === "ProfilePage");
+    assert.equal(profile.mainEntity["@id"], "https://concrete-sangminlee.github.io/#person");
+    assert.match(await read("index.html"), /<title>Sang Min Lee’s Blog · 구조공학과 인공지능의 기록<\/title>/);
+  });
+
+  it("keeps an empty post list out of search until the first post exists", async () => {
+    const real = path.resolve("dist");
+    const empty = await readFile(path.join(real, "posts/index.html"), "utf8");
+    assert.match(empty, /<meta name="robots" content="noindex, follow">/);
+    assert.doesNotMatch(await readFile(path.join(real, "sitemap-0.xml"), "utf8"), /\/blog\/posts\//);
+    assert.doesNotMatch(await read("posts/index.html"), /noindex/);
+    assert.match(await read("sitemap-0.xml"), /\/blog\/posts\/<\/loc>/);
   });
 
   it("links related posts by shared tags and prev/next by date", async () => {
