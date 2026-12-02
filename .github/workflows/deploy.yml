@@ -33,3 +33,23 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      # "Deployed" isn't "served": wait until the live site reports this
+      # commit (the build writes /blog/version.json), then check that the
+      # main pages answer. A failure here means readers still see the old
+      # site, and GitHub notifies the owner of the failed run.
+      - name: Verify the live site serves this commit
+        env:
+          SITE: ${{ steps.deployment.outputs.page_url }}
+          SHA: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 40); do
+            live=$(curl -fsS "${SITE}version.json?t=$(date +%s)" | sed -n 's/.*"commit":"\([0-9a-f]*\)".*/\1/p' || true)
+            if [ "$live" = "$SHA" ]; then echo "live site serves $SHA"; break; fi
+            echo "attempt $attempt: live site reports '${live:-nothing}', waiting"
+            sleep 15
+          done
+          [ "$live" = "$SHA" ] || { echo "::error::the live site never served $SHA"; exit 1; }
+          for page in "" posts/ about/ sitemap-index.xml; do
+            curl -fsS -o /dev/null "${SITE}${page}?t=$(date +%s)" || { echo "::error::${SITE}${page} did not answer 200"; exit 1; }
+          done

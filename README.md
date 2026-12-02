@@ -85,7 +85,7 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 
 ## Deployment
 
-`main`에 push하면 GitHub Actions가 CI(위 검사 전부 + 브라우저 테스트)를 돌리고, 통과한 경우에만 GitHub Pages로 배포합니다. Pull request에도 같은 CI가 돕니다. Dependabot이 매주 의존성 업데이트 PR을 묶어서 올립니다.
+`main`에 push하면 GitHub Actions가 CI(위 검사 전부 + 브라우저 테스트)를 돌리고, 통과한 경우에만 GitHub Pages로 배포합니다. 배포 뒤에는 실제 사이트의 `/blog/version.json`이 방금 배포한 커밋을 가리킬 때까지 기다렸다가 주요 페이지가 응답하는지 확인합니다(배포는 "성공"했는데 옛 사이트가 계속 보이는 경우를 잡음). Pull request에도 같은 CI가 돕니다. Dependabot이 매주 의존성 업데이트 PR을 묶어서 올립니다.
 
 수식(TeX)에 오타가 있으면 빨간 원문이 그대로 배포되는 대신 빌드가 실패하고, 파일과 줄을 알려 줍니다.
 
