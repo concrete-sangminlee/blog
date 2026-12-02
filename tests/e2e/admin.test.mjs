@@ -348,6 +348,8 @@ describe("admin", () => {
     // Following the hint (back to the list, reopen) must offer the autosave.
     await page.click("#back-btn");
     await page.locator("#view-list:not([hidden])").waitFor();
+    // The list reloads asynchronously; the badge appears once it has.
+    await page.locator(".badge", { hasText: "자동 저장본" }).waitFor();
     assert.equal(await page.locator(".badge", { hasText: "자동 저장본" }).count(), 1, "the list marks the post");
     await page.locator(".post-open").first().click();
     await page.locator("#choice-dialog[open]").waitFor();
