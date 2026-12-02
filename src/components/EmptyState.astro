@@ -1,9 +1,16 @@
 ---
+import { href } from "@/utils/paths";
+
 interface Props {
+  title?: string;
   message?: string;
 }
 
-const { message = "새 글을 준비중입니다" } = Astro.props;
+const { title = "아직 올라온 글이 없습니다.", message = "첫 글을 준비하고 있습니다." } = Astro.props;
 ---
 
-<p class="empty-state">{message}</p>
+<div class="empty-state">
+  <p class="empty-state-title">{title}</p>
+  <p>{message}</p>
+  <a class="empty-state-link" href={href("/about/")}>소개 보기 →</a>
+</div>

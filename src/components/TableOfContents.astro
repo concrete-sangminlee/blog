@@ -12,12 +12,12 @@ const { headings, variant } = Astro.props;
 
 {variant === "sidebar" ? (
   <div class="toc-sticky">
-    <p class="text-muted-sm mb-3 text-xs font-semibold uppercase tracking-widest" aria-hidden="true">목차</p>
+    <p class="text-muted-sm mb-3 text-xs font-semibold tracking-wide" aria-hidden="true">목차</p>
     <nav aria-label="이 글의 목차">
       <ol class="toc-list space-y-1.5">
         {headings.map((h) => (
           <li class:list={[{ "toc-indent": h.depth === 3 }]}>
-            <a href={`#${h.slug}`} class="toc-link block text-xs leading-relaxed" data-toc-slug={h.slug}>
+            <a href={`#${h.slug}`} class="toc-link block text-[0.8125rem] leading-relaxed" data-toc-slug={h.slug}>
               {h.text}
             </a>
           </li>

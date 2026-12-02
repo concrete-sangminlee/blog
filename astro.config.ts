@@ -1,7 +1,7 @@
 import { defineConfig } from "astro/config";
 import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
-import expressiveCode from "astro-expressive-code";
+import expressiveCode, { pluginFramesTexts } from "astro-expressive-code";
 import { pluginLineNumbers } from "@expressive-code/plugin-line-numbers";
 import tailwindcss from "@tailwindcss/vite";
 import { rehypeHeadingIds, unified } from "@astrojs/markdown-remark";
@@ -12,6 +12,13 @@ import remarkMathFlag from "./src/lib/markdown/remark-math-flag.ts";
 import rehypeKatexStrict from "./src/lib/markdown/rehype-katex-strict.ts";
 import { codeBlockLabels } from "./src/lib/markdown/ec-code-labels.ts";
 import { postLastModified } from "./src/lib/sitemap.ts";
+
+// Expressive Code ships English and German UI text only.
+pluginFramesTexts.addLocale("ko", {
+  terminalWindowFallbackTitle: "터미널",
+  copyButtonTooltip: "코드 복사",
+  copyButtonCopied: "복사했습니다",
+});
 
 const SITE = "https://concrete-sangminlee.github.io";
 const BASE = "/blog/";
@@ -39,6 +46,22 @@ export default defineConfig({
       // The site is dark-only, so ship a single code theme instead of a
       // light/dark pair whose light half could never be shown.
       themes: ["vitesse-dark"],
+      defaultLocale: "ko",
+      shiki: {
+        // Fence names people write that Shiki knows under another name;
+        // unknown names silently render as plain text.
+        langAlias: {
+          fortran: "fortran-free-form",
+          f77: "fortran-fixed-form",
+          octave: "matlab",
+          cuda: "cpp",
+          cu: "cpp",
+          ipython: "python",
+          pycon: "python",
+          mathematica: "wolfram",
+          vba: "vb",
+        },
+      },
       // Line numbers are opt-in per block: ```python showLineNumbers
       plugins: [pluginLineNumbers(), codeBlockLabels()],
       defaultProps: { showLineNumbers: false },
@@ -51,6 +74,9 @@ export default defineConfig({
         // The theme's translucent gutter colour is ~2.7:1 on the code
         // background; this keeps line numbers above WCAG AA (5.5:1).
         gutterForeground: "#8f8a83",
+        // vitesse-dark's focus border is fully transparent, which hid the
+        // keyboard focus ring on scrollable code blocks.
+        focusBorder: "#e8a849",
       },
     }),
     mdx(),

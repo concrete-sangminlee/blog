@@ -17,8 +17,10 @@
   --font-heading: "Newsreader Variable", "Pretendard Variable", Georgia, serif;
   --font-body: "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas,
-    "D2Coding", monospace;
+  /* JetBrains Mono has no Hangul: Pretendard draws the Korean in mono-set
+     dates and labels instead of whatever the reader's OS substitutes. */
+  --font-mono: "JetBrains Mono Variable", "Pretendard Variable", ui-monospace, SFMono-Regular,
+    Menlo, Consolas, "D2Coding", monospace;
 }
 
 :root {
@@ -69,6 +71,10 @@ body {
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
+  /* Short pages (an empty list, the about page) keep the footer at the
+     bottom of the window instead of mid-screen. */
+  display: flex;
+  flex-direction: column;
   /* Korean convention: don't break inside a CJK word. Inherited, so every
      text-carrying element picks it up unless explicitly overridden. */
   word-break: keep-all;
@@ -107,9 +113,11 @@ body::after {
 }
 
 /* ── Selection ── */
+/* Shown by its background, not by turning text amber: links, bold text
+   and inline code are amber already. */
 ::selection {
-  background-color: var(--accent-subtle);
-  color: var(--accent);
+  background-color: rgba(232, 168, 73, 0.32);
+  color: #fff;
 }
 
 /* ── Safe-area padding ── */
@@ -119,6 +127,16 @@ body::after {
 #main-content {
   padding-left: max(1.5rem, env(safe-area-inset-left));
   padding-right: max(1.5rem, env(safe-area-inset-right));
+  /* body is a flex column: grow to push the footer down, and keep the
+     full width that mx-auto would otherwise shrink to the content. */
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+/* The skip link moves focus to <main> (tabindex=-1); outlining the whole
+   page there says nothing a sighted keyboard user needs. */
+#main-content:focus {
+  outline: none;
 }
 
 .footer {
@@ -188,6 +206,7 @@ a:hover {
 /* ── Scrollbar ── */
 ::-webkit-scrollbar {
   width: 4px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -227,6 +246,7 @@ a:hover {
   color: var(--text-muted);
   font-family: var(--font-mono);
   letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
 }
 
 .accent-line {
@@ -239,6 +259,15 @@ a:hover {
 .page-intro {
   max-width: 46rem;
   margin-bottom: 3rem;
+  /* One top offset for every page that opens with an intro (home, list,
+     about, 404), so the title doesn't jump between nav tabs. */
+  padding-top: 2.5rem;
+}
+
+@media (min-width: 640px) {
+  .page-intro {
+    padding-top: 3.5rem;
+  }
 }
 
 .page-intro-centered {
@@ -250,9 +279,11 @@ a:hover {
 .page-eyebrow {
   margin: 0 0 0.75rem;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  letter-spacing: 0.12em;
+  /* Wide tracking suits Latin capitals; Korean labels read as separate
+     syllables with it. */
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--accent);
 }
@@ -301,9 +332,9 @@ a:hover {
 .section-title {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
@@ -327,6 +358,9 @@ a:hover {
   font-size: 0.85rem;
   font-weight: 500;
   border-radius: 8px;
+  /* Invisible normally; forced-colors mode draws it, so the button keeps
+     its shape when backgrounds are removed. */
+  border: 1px solid transparent;
   background: var(--accent);
   color: var(--bg);
   transition: all 0.2s ease;
@@ -362,7 +396,22 @@ a:hover {
   padding: 2.25rem 0;
   font-size: 0.95rem;
   line-height: 1.8;
-  color: var(--text-muted);
+  color: var(--text-secondary);
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.empty-state-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.empty-state-link {
+  display: inline-block;
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
 }
 
 @media (min-width: 640px) {
@@ -378,11 +427,24 @@ a:hover {
   padding: 0.5rem 0;
 }
 
+/* ── Forced colours (Windows high contrast) ──
+   Backgrounds and box-shadows are dropped there, so anything shown only
+   by colour needs a border or underline instead. */
+@media (forced-colors: active) {
+  a[aria-current="page"] {
+    text-decoration: underline;
+    text-underline-offset: 0.4em;
+  }
+}
+
 /* ── Print ──
    Readers print or save research notes as PDF; give them clean paper:
    no chrome, black-on-white text, and visible link targets. */
 @media print {
   :root {
+    /* Light form controls: dark ones print an unchecked task box as a
+       solid black square. */
+    color-scheme: light;
     --bg: #fff;
     --bg-surface: #fff;
     --text-primary: #111;
@@ -412,6 +474,34 @@ a:hover {
     content: " (" attr(href) ")";
     font-size: 0.8em;
     word-break: break-all;
+  }
+
+  /* Paper can't scroll: wrap long code lines and let wide tables and
+     formulas show in full instead of being cut at the column edge. */
+  .prose .table-scroll,
+  .prose .katex-display,
+  .expressive-code pre {
+    overflow: visible !important;
+  }
+
+  .expressive-code pre > code,
+  .expressive-code .ec-line .code {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+  }
+
+  .expressive-code .copy {
+    display: none !important;
+  }
+
+  .prose table {
+    font-size: 0.8rem;
+  }
+
+  /* Collapsed <details> would print only its summary. */
+  .prose details::details-content {
+    content-visibility: visible;
+    display: block;
   }
 
   .prose pre,

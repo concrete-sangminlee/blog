@@ -33,3 +33,22 @@ math: false
 2. 두 번째 항목
 
 > 인용문은 기울임꼴 세리프 글꼴로 표시된다. 이 문장은 인용 블록이 일반 마크다운 파일에서도 같은 스타일을 받는지 확인한다.
+
+## 코드와 영상
+
+흔히 쓰는 코드 블록 언어 이름이 Shiki의 이름과 달라도 색이 입혀져야 한다.
+
+```fortran
+program beam
+  implicit none
+  real :: w, L
+  w = 10.0
+  L = 6.0
+  print *, w * L**2 / 8.0
+end program beam
+```
+
+YouTube의 기본 퍼가기 코드는 너비가 560px로 고정되어 있지만, 휴대전화에서도 본문 폭을 넘으면 안 된다.
+
+<iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="예시 영상" allowfullscreen></iframe>
+

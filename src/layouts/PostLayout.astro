@@ -81,18 +81,20 @@ const readingMinutes = getReadingMinutes(body);
 
       <p class="sr-only">{description}</p>
 
-      <div class="text-muted-sm mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <time datetime={pubDate.toISOString()}>{formatDateLong(pubDate)}</time>
-        {updatedDate && (
-          <>
-            <span aria-hidden="true">·</span>
+      {/* Every item starts with a "·" and the row is shifted left by one
+          separator width inside a clipping box, so whichever item begins a
+          line (the first, or one that wrapped) has its dot clipped: no line
+          starts or ends with a stray separator. */}
+      <div class="post-meta text-muted-sm mt-4">
+        <div class="post-meta-row">
+          <time datetime={pubDate.toISOString()}>{formatDateLong(pubDate)}</time>
+          {updatedDate && (
             <span>
-              수정 <time datetime={updatedDate.toISOString()}>{formatDateLong(updatedDate)}</time>
+              {"수정\u00a0"}<time datetime={updatedDate.toISOString()}>{formatDateLong(updatedDate)}</time>
             </span>
-          </>
-        )}
-        <span aria-hidden="true">·</span>
-        <ReadingTime content={body} />
+          )}
+          <ReadingTime content={body} />
+        </div>
       </div>
     </header>
 
@@ -129,16 +131,43 @@ const readingMinutes = getReadingMinutes(body);
 </BaseLayout>
 
 <style>
+  /* No uppercase: tags like "PyTorch" or "kN·m" are case-sensitive, and
+     the list cards show them as written. */
   .tag-chip {
     display: inline-block;
     border-radius: 9999px;
     padding: 0.25rem 0.75rem;
     font-size: 0.75rem;
     font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
     color: var(--accent);
     background: var(--accent-subtle);
+  }
+
+  .post-meta {
+    overflow: hidden;
+  }
+
+  .post-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 0.25rem;
+    margin-left: -1.75rem;
+  }
+
+  .post-meta-row > :global(*) {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .post-meta-row > :global(*)::before {
+    content: "·";
+    /* Empty alternative text: screen readers skip the separator. */
+    content: "·" / "";
+    display: inline-block;
+    width: 1.75rem;
+    text-align: center;
   }
 
   .draft-banner {
@@ -171,6 +200,37 @@ const readingMinutes = getReadingMinutes(body);
     window.clearTimeout(Number(el.dataset["timer"]));
     el.dataset["timer"] = String(window.setTimeout(() => el?.classList.remove("show"), 1800));
   }
+
+  // A display formula wider than the column scrolls sideways; keyboard
+  // users can only scroll what they can focus, so such formulas become
+  // named, focusable regions (like the table wrappers). Formulas that fit
+  // stay out of the tab order. Measured after fonts load and on resize.
+  function markScrollableMath() {
+    document.querySelectorAll<HTMLElement>(".prose .katex-display").forEach((el, i) => {
+      if (el.scrollWidth > el.clientWidth + 1) {
+        el.tabIndex = 0;
+        el.setAttribute("role", "region");
+        el.setAttribute("aria-label", `수식 ${i + 1} (가로로 스크롤 가능)`);
+      } else {
+        el.removeAttribute("tabindex");
+        el.removeAttribute("role");
+        el.removeAttribute("aria-label");
+      }
+    });
+  }
+  let resizeTimer = 0;
+  document.addEventListener("astro:page-load", () => {
+    markScrollableMath();
+    void document.fonts.ready.then(markScrollableMath);
+  });
+  window.addEventListener(
+    "resize",
+    () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(markScrollableMath, 200);
+    },
+    { passive: true },
+  );
 
   document.addEventListener("click", (event) => {
     const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>(".prose .heading-anchor");

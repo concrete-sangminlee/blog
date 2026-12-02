@@ -161,13 +161,36 @@
   border: 1px solid var(--border);
 }
 
-/* Images */
+/* Images. A light backing keeps transparent diagrams (draw.io,
+   PowerPoint and plotting exports draw dark strokes on alpha) readable
+   on the dark page; opaque images cover it completely. */
 .prose img {
   max-width: 100%;
   height: auto;
   border-radius: 0.75rem;
   margin: 2rem 0;
   border: 1px solid var(--border);
+  background: #f4f2ee;
+}
+
+/* Embedded players (YouTube's stock snippet is 560px wide) and videos
+   must not widen the page on phones. */
+.prose :is(iframe, video, embed, object) {
+  display: block;
+  max-width: 100%;
+  margin: 2rem 0;
+  border: 0;
+  border-radius: 0.75rem;
+}
+
+.prose video {
+  height: auto;
+}
+
+.prose iframe:is([src*="youtube.com/"], [src*="youtube-nocookie.com/"], [src*="player.vimeo.com/"]) {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
 }
 
 .prose img + em {
@@ -193,6 +216,8 @@
   margin: 2rem 0;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hover) transparent;
 }
 
 .prose table {
@@ -206,15 +231,20 @@
   margin: 0;
 }
 
+/* No text-transform: headers carry units and symbols whose case is
+   meaning (mm vs MM, kN, MPa, f_ck), and Hangul has no case anyway.
+   Columns aligned with `---:` / `:---:` keep that alignment in the
+   header; only unaligned columns default to the left. */
 .prose th {
-  text-align: left;
   padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--border-hover);
   font-weight: 600;
   color: var(--text-primary);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 0.85rem;
+}
+
+.prose th:not([align]) {
+  text-align: left;
 }
 
 .prose td {
@@ -280,10 +310,9 @@
   padding-bottom: 0;
   border-bottom: 0;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
 }
 
@@ -397,7 +426,33 @@
 /* Display math gets breathing room and scrolls instead of overflowing. */
 .prose .katex-display {
   margin: 1.75rem 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-hover) transparent;
 }
+
+/* KaTeX pins \tag{} numbers with position:absolute, so in a formula wider
+   than the column the number is drawn on top of the terms. Lay a tagged
+   formula out as a row instead: the number follows the formula and both
+   scroll together, while short formulas stay centred. */
+.prose .katex-display > .katex > .katex-html:has(> .katex-tag) {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  min-width: 100%;
+}
+
+.prose .katex-display > .katex > .katex-html:has(> .katex-tag)::before {
+  content: "";
+  flex: 1;
+}
+
+.prose .katex-display > .katex > .katex-html > .katex-tag {
+  position: static;
+  flex: 1;
+  padding-left: 1.5em;
+  text-align: right;
+}
+
 
 .prose .katex {
   font-size: 1.08em;
@@ -406,6 +461,16 @@
 /* Expressive Code frames sit on the same vertical rhythm as prose. */
 .prose .expressive-code {
   margin: 1.75rem 0;
+}
+
+/* On touch screens the copy button is always shown; Expressive Code's
+   40px button at 75% opacity covered the end of the first code line. */
+@media (hover: none) {
+  .prose .expressive-code .copy button {
+    width: 2rem;
+    height: 2rem;
+    opacity: 0.55;
+  }
 }
 
 /* Toast shown when a section link is copied (PostLayout). */

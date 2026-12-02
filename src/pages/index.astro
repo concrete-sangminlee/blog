@@ -19,7 +19,7 @@ const recentPosts = allPosts.filter((post) => !featuredIds.has(post.id)).slice(0
 ---
 
 <BaseLayout title={SITE.title} description={SITE.description}>
-  <section class="home-intro" aria-labelledby="home-hero-title">
+  <section class:list={["home-intro", { "home-intro-empty": allPosts.length === 0 }]} aria-labelledby="home-hero-title">
     <PageIntro
       headingId="home-hero-title"
       title="구조공학과 인공지능의 기록"
@@ -48,38 +48,47 @@ const recentPosts = allPosts.filter((post) => !featuredIds.has(post.id)).slice(0
     </section>
   )}
 
-  <section class="content-section" aria-labelledby="home-recent">
-    <SectionHeader headingId="home-recent" title="최근 글" />
-    {recentPosts.length > 0 ? (
+  {allPosts.length === 0 ? (
+    <EmptyState />
+  ) : recentPosts.length > 0 && (
+    <section class="content-section" aria-labelledby="home-recent">
+      <SectionHeader headingId="home-recent" title="최근 글" />
       <div class="space-y-1">
         {recentPosts.map((post, i) => (
           <PostCard post={post} index={i} />
         ))}
       </div>
-    ) : (
-      <EmptyState />
-    )}
 
-    {allPosts.length > 8 && (
-      <div class="mt-8 text-center">
-        <a href={href("/posts/")} class="view-all">
-          전체 글 보기
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14M12 5l7 7-7 7"/>
-          </svg>
-        </a>
-      </div>
-    )}
-  </section>
+      {allPosts.length > 8 && (
+        <div class="mt-8 text-center">
+          <a href={href("/posts/")} class="view-all">
+            전체 글 보기
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+          </a>
+        </div>
+      )}
+    </section>
+  )}
 </BaseLayout>
 
 <style>
   .home-intro {
-    padding: 3rem 0 3.5rem;
+    padding-bottom: 3.5rem;
   }
 
   @media (min-width: 640px) {
-    .home-intro { padding: 4rem 0 4.5rem; }
+    .home-intro { padding-bottom: 4.5rem; }
+  }
+
+  /* With no posts the empty-state note follows the intro directly. */
+  .home-intro.home-intro-empty {
+    padding-bottom: 0;
+  }
+
+  .home-intro-empty + :global(.empty-state) {
+    padding-top: 0;
   }
 
   .home-actions {
