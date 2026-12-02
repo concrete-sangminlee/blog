@@ -185,7 +185,7 @@ describe("auditPost", () => {
     const found = auditPost('---\ntitle: "제목이 있는 글"\n---\n', { now: NOW });
     assert.deepEqual(
       found.filter((f) => f.rule === "required-key").map((f) => f.message),
-      ["description", "pubDate", "tags", "draft", "verified", "featured"].map((k) => `missing ${k} in frontmatter`),
+      ["description", "pubDate", "tags", "draft", "verified", "featured"].map((k) => `frontmatter에 ${k}가 없습니다`),
     );
   });
 });
@@ -201,11 +201,11 @@ describe("post ids", () => {
 
   it("rejects ids the [slug] route can't serve", () => {
     assert.equal(postIdProblem("structural-analysis-notes"), null);
-    assert.match(postIdProblem("2026/note") ?? "", /sub-folders/);
+    assert.match(postIdProblem("2026/note") ?? "", /하위 폴더/);
     for (const id of ["about", "posts", "admin", "og", "images", "404"]) {
-      assert.match(postIdProblem(id) ?? "", /already used/, id);
+      assert.match(postIdProblem(id) ?? "", /이미 쓰고 있습니다/, id);
     }
-    assert.match(postIdProblem("") ?? "", /no characters/);
+    assert.match(postIdProblem("") ?? "", /글자가 없습니다/);
   });
 });
 

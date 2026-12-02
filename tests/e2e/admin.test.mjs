@@ -402,7 +402,7 @@ describe("admin", () => {
     await page.fill("#ed-body", `${body}\n\n<!-- 나중에 그림 추가 -->\n`);
     await page.click("#save-btn");
     await page.locator('#editor-status[data-tone="error"]').waitFor();
-    assert.match(await page.locator("#audit-list").textContent(), /MDX can't parse/);
+    assert.match(await page.locator("#audit-list").textContent(), /MDX 문법 오류/);
     assert.equal(await page.getAttribute("#ed-body", "aria-invalid"), "true");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "ed-body");
     assert.equal(commits.length, 0);
@@ -479,7 +479,7 @@ describe("admin", () => {
     const match = body.match(/!\[\]\((\/blog\/images\/eureka\/photo-[0-9a-f]{8}\.webp)\)/);
     assert.ok(match, `image markdown inserted: ${body.slice(-120)}`);
     const url = match[1];
-    assert.match(await page.locator("#audit-list").textContent(), /no alt text/, "missing alt blocks saving");
+    assert.match(await page.locator("#audit-list").textContent(), /설명\(alt\)이 없습니다/, "missing alt blocks saving");
     assert.match(await page.locator("#pending-images").textContent(), /1개/);
 
     // Caret sits inside the brackets: typing fills the alt text.
@@ -777,6 +777,74 @@ describe("admin", () => {
     const image = commits.find((c) => c.path.startsWith("public/images/"));
     assert.ok(image, "image committed");
     assert.ok(!image.bytes.includes(Buffer.from("Exif")), "no EXIF in the committed file");
+  });
+
+  it("previews code, footnotes and MDX the way the site renders them", async () => {
+    await openPost(page);
+    await page.fill(
+      "#ed-body",
+      '## 코드\n\n```python\nimport numpy as np\nexport_value = 1\n```\n\n본문에 각주가 있다[^출처].\n\n<Callout type="tip">\n팁 내용\n</Callout>\n\n[^출처]: 출처 설명.\n',
+    );
+    await page.click("#preview-btn");
+    const frame = page.frameLocator("#preview-frame");
+    await frame.locator("pre").waitFor();
+    assert.match(await frame.locator("pre").textContent(), /import numpy as np\nexport_value = 1/, "code lines are never stripped as MDX imports");
+    assert.equal(await frame.locator("sup.fn-ref a").textContent(), "1");
+    assert.match(await frame.locator(".footnotes li").textContent(), /출처 설명/);
+    assert.equal(await frame.locator(".callout-tip strong").textContent(), "팁");
+    const box = await page.locator("#preview-dialog").boundingBox();
+    const width = await page.evaluate(() => document.documentElement.clientWidth);
+    // Centred (within the scrollbar gutter's few pixels), not pinned top-left.
+    assert.ok(Math.abs(box.x + box.width / 2 - width / 2) < 12 && box.y > 10, `the dialog is centred (${JSON.stringify(box)} in ${width})`);
+  });
+
+  it("points each finding at its body line and jumps there on click", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "첫 줄\n\n셋째 줄 — 대시\n");
+    const finding = page.locator("#audit-list button.finding", { hasText: "em dash" });
+    assert.match(await finding.textContent(), /^본문 3행/);
+    await finding.click();
+    const selection = await page.locator("#ed-body").evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
+    assert.equal(selection, "셋째 줄 — 대시");
+    assert.match(await page.locator("#audit-list").textContent(), /em dash\(—\)가 있습니다/, "messages are Korean");
+  });
+
+  it("shows what publishing a draft will require", async () => {
+    await openPost(page);
+    const checklist = page.locator("#publish-checklist");
+    assert.match(await checklist.textContent(), /발행 준비: ○ 본문 \d+\/900자 · ○ "## " 절 1\/3개 · ○ 사실 확인/);
+    await page.check("#ed-verified");
+    assert.match(await checklist.textContent(), /✓ 사실 확인/);
+  });
+
+  it("goes back from the editor to the list with the browser's Back", async () => {
+    await openPost(page);
+    await page.goBack();
+    await page.locator("#view-list:not([hidden])").waitFor();
+    assert.match(page.url(), /\/blog\/admin\/$/, "still in the admin");
+    assert.equal(await page.locator("#whoami").isVisible(), true, "still signed in");
+  });
+
+  it("formats with the toolbar, filters the list by status and suggests tags", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "강조할 단어");
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(0, 3));
+    await page.click('[data-format="bold"]');
+    assert.equal(await page.inputValue("#ed-body"), "**강조할** 단어");
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(0, 0));
+    await page.click('[data-format="h2"]');
+    assert.equal(await page.inputValue("#ed-body"), "## **강조할** 단어");
+    assert.equal(await page.locator("#tag-options option").count(), 2);
+
+    page.__dialogs.length = 0;
+    await page.click("#back-btn");
+    repo.set(`${DIR}/live.mdx`, { text: KOREAN_POST.replace("draft: true", "draft: false"), sha: "live1" });
+    await page.click("#refresh-btn");
+    await page.locator(".post-open").nth(1).waitFor();
+    await page.click('[data-filter="draft"]');
+    assert.equal(await page.locator(".post-open").count(), 1);
+    assert.match(await page.locator("#list-status").textContent(), /2개 중 1개/);
+    assert.match(await page.locator('[data-filter="live"]').textContent(), /발행 1/);
   });
 
   it("refuses to run in a window another page opened or navigated", async () => {
