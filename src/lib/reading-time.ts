@@ -18,11 +18,15 @@ const HANGUL_RE = /[ㄱ-ㆎ가-힣]/g;
 export function getReadingMinutes(content: string): number {
   const codeBlocks = (content.match(/^ {0,3}(?:`{3,}|~{3,})/gm) ?? []).length / 2;
   const { prose } = maskCode(content);
+  // Math goes first and tags must look like tags on one line: "a < b"
+  // in a formula followed by any later ">" (a blockquote, "->") used to
+  // swallow everything in between, turning a 7-minute post into 2.
   const text = prose
     .replace(/^(?:import|export)\s.*$/gm, "")
-    .replace(/<[^>]*>/g, " ")
     .replace(/\$\$[\s\S]*?\$\$/g, " ")
     .replace(/\$[^$\n]*\$/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/?[A-Za-z][^<>\n]*>/g, " ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, " ")

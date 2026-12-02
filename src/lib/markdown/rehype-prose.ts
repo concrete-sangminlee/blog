@@ -12,7 +12,7 @@ interface CollectedHeading {
 
 interface ProseFile {
   path?: string;
-  data: { astro?: { headings?: CollectedHeading[] } };
+  data: { astro?: { headings?: CollectedHeading[]; frontmatter?: Record<string, unknown> } };
 }
 
 /**
@@ -46,12 +46,20 @@ export default function rehypeProse() {
     const collected = new Map(
       (file.data.astro?.headings ?? []).map((h) => [h.slug, headingDisplayText(h.text, file.path)]),
     );
+    // Labels for headings whose collected text reads badly: TeX source
+    // ("강성 행렬 \mathbf{K}의 조립") or a footnote number ("제목1"). Read
+    // from the rendered heading instead; PostLayout uses them in the TOC.
+    const labels: Record<string, string> = {};
     visit(tree, "element", (node, index, parent) => {
       if (HEADING_RE.test(node.tagName) && typeof node.properties["id"] === "string") {
         const id = node.properties["id"];
         // GFM's visually hidden "각주" heading is not a real section, and a
         // heading with nothing sluggable (e.g. only an emoji) has id="".
-        if (id && id !== FOOTNOTE_LABEL_ID) appendAnchor(node, id, collected.get(id));
+        if (id && id !== FOOTNOTE_LABEL_ID) {
+          const rendered = needsRenderedLabel(node) ? renderedText(node).replace(/\s+/g, " ").trim() : "";
+          if (rendered) labels[id] = rendered;
+          appendAnchor(node, id, rendered || collected.get(id));
+        }
         return;
       }
 
@@ -101,7 +109,28 @@ export default function rehypeProse() {
         }
       }
     });
+    if (Object.keys(labels).length > 0 && file.data.astro) {
+      file.data.astro.frontmatter ??= {};
+      file.data.astro.frontmatter["headingLabels"] = labels;
+    }
   };
+}
+
+function needsRenderedLabel(heading: Element): boolean {
+  let found = false;
+  visit(heading, "element", (node) => {
+    if (hasClass(node, "katex") || node.properties["dataFootnoteRef"] !== undefined) found = true;
+  });
+  return found;
+}
+
+/** Visible text of rendered markup, without KaTeX's MathML copy or footnote marks. */
+function renderedText(node: ElementContent | Element): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element") return "";
+  if (hasClass(node, "katex-mathml") || hasClass(node, "heading-anchor")) return "";
+  if (node.tagName === "sup" && node.children.some((c) => c.type === "element" && c.properties["dataFootnoteRef"] !== undefined)) return "";
+  return node.children.map(renderedText).join("");
 }
 
 /** A same-site link whose path ends in a file extension other than .html. */

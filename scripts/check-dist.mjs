@@ -112,8 +112,13 @@ async function checkUrl(file, raw, attr) {
     return;
   }
   if (url.hash && url.hash !== "#" && target.endsWith(".html")) {
-    const id = decodeURIComponent(url.hash.slice(1));
-    if (!(await idsOf(target)).has(id)) fail(file, `${attr} "${value}" points at missing #${id}`);
+    // Browsers match the fragment as written first, then percent-decoded.
+    // GFM writes Korean footnote ids encoded in both the id and the href
+    // (id="user-content-fn-%EC%B6%9C%EC%B2%98"), which is valid.
+    const raw = url.hash.slice(1);
+    const id = decodeURIComponent(raw);
+    const ids = await idsOf(target);
+    if (!ids.has(id) && !ids.has(raw)) fail(file, `${attr} "${value}" points at missing #${id}`);
   }
 }
 

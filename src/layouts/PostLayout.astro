@@ -37,9 +37,12 @@ const related = relatedPosts(
   new Set([prevPost?.id, nextPost?.id].filter((id): id is string => Boolean(id))),
 );
 
+// Headings with math or a footnote mark get their label from the rendered
+// heading (rehype-prose), so the TOC shows "K" rather than "\mathbf{K}".
+const headingLabels = (remarkPluginFrontmatter["headingLabels"] ?? {}) as Record<string, string>;
 const tocHeadings = headings
   .filter((h) => h.depth >= 2 && h.depth <= 3 && h.slug && h.slug !== FOOTNOTE_LABEL_ID)
-  .map((h) => ({ ...h, text: headingDisplayText(h.text, post.filePath) }));
+  .map((h) => ({ ...h, text: headingLabels[h.slug] ?? headingDisplayText(h.text, post.filePath) }));
 // Load KaTeX styles whenever remark-math actually parsed math in the body
 // (src/lib/markdown/remark-math-flag.ts), even if the author forgot
 // `math: true`; otherwise formulas render as raw glyph soup.
