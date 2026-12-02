@@ -1,0 +1,32 @@
+# Notes for agents working on this repo
+
+Personal blog (Korean) at https://concrete-sangminlee.github.io/blog/, built with Astro 7 and deployed to GitHub Pages by `.github/workflows/deploy.yml` after the same CI that runs on pull requests. README.md covers features, commands and the admin in detail. Read it before changing behaviour it describes, and keep it accurate.
+
+## Owner's standing decisions
+
+Do not propose or reintroduce any of these:
+
+- No RSS/Atom feed, no site search, no tag pages, no favicons, and no "reading paths" or series navigation.
+- The site is dark-only. Do not add a light theme or a toggle.
+- Comments use Disqus.
+- Pretendard font files load from jsDelivr. Only their `@font-face` CSS is vendored, via `scripts/vendor-pretendard.mjs`.
+- TypeScript stays on 6, because `@astrojs/check` does not support 7.
+- `src/content/blog/` is intentionally empty. Never write real posts there; test content lives in `tests/fixtures/blog/`.
+- The admin (`/blog/admin/`) commits straight to `main`. The GitHub token lives in memory only.
+
+## Where things live
+
+- `src/lib/` holds framework-free rules shared by the build, `scripts/`, the admin and the unit tests. Change a rule there once rather than copying it.
+  - `post-rules.ts`: frontmatter and line rules.
+  - `content-check.ts`: checks that need the real Markdown/MDX parser.
+  - `markdown/`: rehype and remark plugins.
+- `src/admin/` is the browser admin's script. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
+- Audit messages are written in Korean, and each says what to do.
+
+## Checks
+
+- `npm run check` runs typecheck, audits, unit tests, both builds and `check:dist`.
+- Browser tests: run `npm run test:e2e` with `CHROMIUM_PATH=/opt/pw-browsers/chromium` when Playwright's own browser isn't installed.
+- `npm run test:lighthouse` (same env var) is the CI gate. Accessibility, best practices and SEO must stay at 100, and performance at 85 or higher.
+- After changing a remark or rehype plugin, delete `node_modules/.astro/`. Astro caches rendered Markdown there and will otherwise serve stale HTML.
+- `scripts/check-dist.mjs` enforces links, anchors, metadata, image sizes, page-weight budgets and a cap on view-transition names. Extend it rather than loosening it.
