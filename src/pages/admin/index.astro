@@ -20,7 +20,8 @@ const csp = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "font-src 'self' https://cdn.jsdelivr.net",
+  // data: for the small fonts Vite inlines into the shared stylesheet.
+  "font-src 'self' data: https://cdn.jsdelivr.net",
   "img-src 'self' data: https:",
   "connect-src https://api.github.com",
   "frame-src 'self'",
@@ -110,8 +111,14 @@ const newTokenUrl =
         </div>
       </header>
       <div class="list-tools">
-        <input id="filter-input" type="search" placeholder="제목·태그로 찾기" aria-label="글 찾기" />
+        <input id="filter-input" type="search" placeholder="제목·태그·날짜로 찾기" aria-label="글 찾기" />
         <button type="button" id="refresh-btn" class="btn btn-ghost btn-sm">새로고침</button>
+      </div>
+      <div id="filter-chips" class="filter-chips" role="group" aria-label="상태로 거르기">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">전체</button>
+        <button type="button" class="chip" data-filter="draft" aria-pressed="false">초안</button>
+        <button type="button" class="chip" data-filter="live" aria-pressed="false">발행</button>
+        <button type="button" class="chip" data-filter="error" aria-pressed="false">오류</button>
       </div>
       <p id="list-status" class="status" role="status" aria-live="polite"></p>
       <div id="draft-banner" class="draft-banner" hidden></div>
@@ -152,7 +159,8 @@ const newTokenUrl =
           <div class="field-row">
             <label class="field">
               <span class="field-label">태그 (쉼표로 구분, 최대 {POST_LIMITS.tags.max}개)</span>
-              <input id="ed-tags" type="text" autocomplete="off" placeholder="구조공학, 수치해석" />
+              <input id="ed-tags" type="text" autocomplete="off" placeholder="구조공학, 수치해석" list="tag-options" />
+              <datalist id="tag-options"></datalist>
             </label>
             <label class="field">
               <span class="field-label">발행 시각</span>
@@ -190,10 +198,19 @@ const newTokenUrl =
               <span class="counter" id="body-stats"></span>
             </div>
             <div class="body-tools" role="toolbar" aria-label="본문 도구">
+              <span class="format-tools">
+                <button type="button" class="btn btn-ghost btn-sm" data-format="h2" title="절 제목 (## )">제목</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="bold" title="굵게 (⌘B)"><b>굵게</b></button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="italic" title="기울임 (⌘I)"><i>기울임</i></button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="link" title="링크 (⌘K)">링크</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="code" title="인라인 코드">코드</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="quote" title="인용 (> )">인용</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-format="list" title="목록 (- )">목록</button>
+              </span>
               <button type="button" id="image-btn" class="btn btn-ghost btn-sm">이미지 추가</button>
               <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" multiple hidden />
               <span id="pending-images" class="hint" aria-live="polite"></span>
-              <span class="hint shortcut-hint">⌘B 굵게 · ⌘I 기울임 · ⌘K 링크 · 이미지는 붙여넣기·끌어놓기도 됩니다</span>
+              <span class="hint shortcut-hint" id="shortcut-hint">⌘B 굵게 · ⌘I 기울임 · ⌘K 링크 · 이미지는 붙여넣기·끌어놓기도 됩니다</span>
             </div>
             <textarea id="ed-body" class="body-input" spellcheck="false" required></textarea>
           </div>
@@ -202,6 +219,7 @@ const newTokenUrl =
         <aside class="editor-side" aria-labelledby="audit-heading">
           <h2 id="audit-heading" class="side-title">점검</h2>
           <p id="audit-summary" class="muted small" role="status" aria-live="polite"></p>
+          <p id="publish-checklist" class="small publish-checklist" hidden></p>
           <ul id="audit-list" class="audit-list" aria-label="점검 결과"></ul>
           <p class="muted small">
             오류가 있으면 저장되지 않습니다. CI의 <code>npm run audit:blog</code>와 같은 규칙입니다.
@@ -235,7 +253,7 @@ const newTokenUrl =
 
     <dialog id="preview-dialog" class="preview-dialog" aria-labelledby="preview-heading">
       <div class="preview-bar">
-        <h2 id="preview-heading" class="side-title">미리보기 <small class="muted">(수식·MDX 컴포넌트는 원문으로 표시)</small></h2>
+        <h2 id="preview-heading" class="side-title">미리보기 <small class="muted">(코드 색상과 세부 모양은 실제 사이트와 다를 수 있습니다)</small></h2>
         <button type="button" id="preview-close" class="btn btn-ghost btn-sm">닫기</button>
       </div>
       <!-- No allow-scripts, no allow-same-origin: post HTML can't run code or see the token. -->
@@ -333,8 +351,10 @@ const newTokenUrl =
     border-radius: 8px;
     color-scheme: dark;
   }
-  .admin input:focus,
+  /* Text fields show focus by their border; checkboxes need the ring. */
+  .admin input:not([type="checkbox"]):focus,
   .admin textarea:focus { outline: none; border-color: var(--accent); }
+  .admin .check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .admin input[aria-invalid="true"] { border-color: #f87171; }
   .admin textarea { resize: vertical; }
   .admin .body-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.9rem; }
@@ -378,6 +398,31 @@ const newTokenUrl =
 
   /* List */
   .admin .list-tools { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .admin .filter-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
+  .admin .chip {
+    padding: 0.25rem 0.75rem;
+    font: 500 0.8rem var(--font-body);
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-hover);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .admin .chip[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+  .admin .format-tools { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+  .admin .publish-checklist { margin: 0 0 0.75rem; color: var(--text-secondary); line-height: 1.7; }
+  .admin .audit-list button.finding {
+    display: block;
+    width: 100%;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .admin .audit-list button.finding:hover { text-decoration: underline; }
   .admin .post-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
   .admin .post-row {
     display: flex;
@@ -444,10 +489,21 @@ const newTokenUrl =
   @media (max-width: 860px) {
     .admin .editor-grid { grid-template-columns: minmax(0, 1fr); }
     .admin .editor-side { position: static; max-height: none; }
+    /* 16px stops iOS zooming into a field on focus; 44px targets for thumbs. */
+    .admin input:not([type="checkbox"]),
+    .admin textarea { font-size: 16px; }
+    .admin .btn,
+    .admin .check,
+    .admin .chip { min-height: 44px; }
+  }
+  /* Keyboard shortcuts mean nothing without a keyboard. */
+  @media (pointer: coarse) {
+    .admin .shortcut-hint { display: none; }
   }
 
   /* Preview */
   .admin .preview-dialog {
+    margin: auto;
     width: min(860px, 94vw);
     height: min(90dvh, 1100px);
     padding: 0;

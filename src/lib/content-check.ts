@@ -75,7 +75,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
       "error",
       line,
       "mdx-syntax",
-      `MDX can't parse this (${e.reason ?? e.message ?? String(error)}). In .mdx files write HTML comments as {/* … */}, self-close tags (<br />), use [text](url) instead of <url>, and escape a literal < or { with a backslash`,
+      `MDX 문법 오류입니다(${e.reason ?? e.message ?? String(error)}). .mdx에서는 HTML 주석을 {/* … */}로, 태그를 <br />처럼 닫아서, <주소> 대신 [글자](주소)로 쓰고, 글자 그대로의 < 나 { 앞에는 \\를 붙이세요`,
     );
     return findings;
   }
@@ -92,7 +92,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
             "error",
             node,
             "mdx-expression",
-            `{${code.length > 30 ? `${code.slice(0, 30)}…` : code}} runs as JavaScript in .mdx: the page shows its result, or the build fails. Write \\{ … \\} or put it in backticks`,
+            `.mdx에서 {${code.length > 30 ? `${code.slice(0, 30)}…` : code}}는 JavaScript로 실행되어 결과가 대신 나오거나 빌드가 실패합니다. 글자로 쓰려면 \\{ … \\}나 백틱으로 감싸 쓰세요`,
           );
         }
         break;
@@ -107,7 +107,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
           katex.renderToString(node.value ?? "", { displayMode: node.type === "math", throwOnError: true, strict: "ignore" });
         } catch (error) {
           const reason = error instanceof Error ? error.message.replace(/^KaTeX parse error: /, "") : String(error);
-          add("error", node, "tex", `KaTeX can't render this formula: ${reason}`);
+          add("error", node, "tex", `KaTeX가 이 수식을 그리지 못합니다: ${reason}`);
         }
         break;
       case "text":
@@ -116,7 +116,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
       case "link":
         checkBareUrl(node, add);
         if (/^\s*(?:javascript|vbscript|data):/i.test(node.url ?? "")) {
-          add("error", node, "active-html", `link to ${node.url?.split(":")[0]}: URL; posts may not run script`);
+          add("error", node, "active-html", `${node.url?.split(":")[0]}: 주소로 가는 링크는 쓸 수 없습니다(글에서 스크립트가 실행됨)`);
         }
         break;
       case "heading": {
@@ -124,18 +124,18 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
         // ATX "# title" is reported by the line rules; only the underlined
         // (setext) form is caught here.
         if (node.depth === 1 && line && !/^\s{0,3}#/.test(lines[line - 1] ?? "")) {
-          add("error", node, "h1", "a line underlined with === is an <h1>; the post title is already the page's h1, use ## for sections");
+          add("error", node, "h1", "=== 밑줄을 그은 줄은 가장 큰 제목(h1)이 됩니다. 절 제목은 \"## \"로 쓰세요");
         }
         break;
       }
       case "definition":
         if (node.url?.startsWith("/") && !node.url.startsWith("//") && !node.url.startsWith(base)) {
-          add("error", node, "base-path", `reference link ${node.url} is missing the site base ${base} (write ${base}${node.url.slice(1)})`);
+          add("error", node, "base-path", `참조 링크 ${node.url}에 사이트 경로 ${base}가 빠졌습니다(${base}${node.url.slice(1)}로 쓰세요)`);
         }
         break;
       case "html":
         if (/<img\b/i.test(node.value ?? "") && !/\salt\s*=/i.test(node.value ?? "")) {
-          add("error", node, "image-alt", "<img> without alt text");
+          add("error", node, "image-alt", "<img>에 설명(alt)이 없습니다");
         }
         checkActiveHtml(node.value ?? "", node, add);
         break;
@@ -157,12 +157,12 @@ const ACTIVE_ELEMENTS = new Set(["script", "object", "embed", "base", "meta", "l
 /** Script-capable raw HTML in a Markdown body. */
 function checkActiveHtml(html: string, node: Node, add: Add) {
   const element = /<(script|object|embed|base|meta|link|form)\b/i.exec(html);
-  if (element) add("error", node, "active-html", `<${element[1]?.toLowerCase()}> isn't allowed in posts (they share an origin with the admin)`);
-  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(html)) add("error", node, "active-html", "on…= event handlers aren't allowed in posts");
-  if (/\s(?:href|src|action|formaction)\s*=\s*["']?\s*(?:javascript|vbscript):/i.test(html)) add("error", node, "active-html", "javascript: URLs aren't allowed in posts");
+  if (element) add("error", node, "active-html", `글에는 <${element[1]?.toLowerCase()}>를 쓸 수 없습니다(글 페이지는 admin과 같은 출처라 토큰이 위험해집니다)`);
+  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(html)) add("error", node, "active-html", "글에는 on…= 이벤트 속성을 쓸 수 없습니다(스크립트가 실행됨)");
+  if (/\s(?:href|src|action|formaction)\s*=\s*["']?\s*(?:javascript|vbscript):/i.test(html)) add("error", node, "active-html", "글에는 javascript: 주소를 쓸 수 없습니다");
   const frame = /<iframe\b[^>]*\ssrc\s*=\s*["']?([^"'\s>]*)/i.exec(html);
   if (frame && !/^https:\/\//i.test(frame[1] ?? "")) {
-    add("error", node, "active-html", "<iframe> must load an https:// address on another site (a page of this site in a frame shares the admin's origin)");
+    add("error", node, "active-html", "<iframe>은 다른 사이트의 https:// 주소만 띄울 수 있습니다(이 사이트의 페이지를 띄우면 admin과 같은 출처가 됨)");
   }
 }
 
@@ -171,31 +171,31 @@ function checkJsx(node: Node, add: Add) {
   if (!name) return;
   const lower = name.toLowerCase();
   if (ACTIVE_ELEMENTS.has(lower)) {
-    add("error", node, "active-html", `<${lower}> isn't allowed in posts (they share an origin with the admin)`);
+    add("error", node, "active-html", `글에는 <${lower}>를 쓸 수 없습니다(글 페이지는 admin과 같은 출처라 토큰이 위험해집니다)`);
     return;
   }
   for (const attr of node.attributes ?? []) {
     if (attr.type === "mdxJsxAttribute" && /^on[A-Za-z]/.test(attr.name ?? "")) {
-      add("error", node, "active-html", "on…= event handlers aren't allowed in posts");
+      add("error", node, "active-html", "글에는 on…= 이벤트 속성을 쓸 수 없습니다(스크립트가 실행됨)");
     }
     if (attr.type === "mdxJsxAttribute" && typeof attr.value === "string" && /^\s*(?:javascript|vbscript):/i.test(attr.value)) {
-      add("error", node, "active-html", "javascript: URLs aren't allowed in posts");
+      add("error", node, "active-html", "글에는 javascript: 주소를 쓸 수 없습니다");
     }
   }
   if (lower === "iframe") {
     const src = attribute(node, "src").value;
     if (typeof src === "string" && !/^https:\/\//i.test(src)) {
-      add("error", node, "active-html", "<iframe> must load an https:// address on another site");
+      add("error", node, "active-html", "<iframe>은 다른 사이트의 https:// 주소만 띄울 수 있습니다");
     }
   }
   if (/^[A-Z]/.test(name) && !(MDX_COMPONENTS as readonly string[]).includes(name)) {
-    add("error", node, "mdx-component", `<${name}> is not a component this blog provides (${MDX_COMPONENTS.map((c) => `<${c}>`).join(", ")}); the build would fail`);
+    add("error", node, "mdx-component", `<${name}>는 이 블로그에 없는 컴포넌트입니다(쓸 수 있는 것: ${MDX_COMPONENTS.map((c) => `<${c}>`).join(", ")}). 이대로면 빌드가 실패합니다`);
     return;
   }
   if (name === "Callout") {
     const { present, value } = attribute(node, "type");
     if (present && !(typeof value === "string" && (CALLOUT_TYPES as readonly string[]).includes(value))) {
-      add("error", node, "mdx-component", `<Callout type> must be one of ${CALLOUT_TYPES.join(", ")}`);
+      add("error", node, "mdx-component", `<Callout type>은 ${CALLOUT_TYPES.join(", ")} 중 하나여야 합니다`);
     }
   }
   if (name === "Figure" || name === "img") {
@@ -203,7 +203,7 @@ function checkJsx(node: Node, add: Add) {
       const { present, value } = attribute(node, required);
       // An expression ({…}) value can't be checked statically; accept it.
       if (!present || (typeof value === "string" && value.trim() === "")) {
-        add("error", node, required === "alt" ? "image-alt" : "mdx-component", `<${name}> needs a non-empty ${required}`);
+        add("error", node, required === "alt" ? "image-alt" : "mdx-component", `<${name}>에 ${required === "alt" ? "설명(alt)" : required}이(가) 필요합니다`);
       }
     }
   }
@@ -216,12 +216,12 @@ function checkLiteralMarkup(node: Node, body: string, add: Add) {
   const end = node.position?.end.offset;
   const source = start !== undefined && end !== undefined ? body.slice(start, end) : text;
   if (/!\[[^\]]*\]\([^)]*\s[^)]*\)/.test(source)) {
-    add("error", node, "literal-markup", "an image path with spaces is shown as text, not an image; rename the file or wrap the path in <…>");
+    add("error", node, "literal-markup", "공백이 든 이미지 경로는 이미지가 아니라 글자로 나옵니다. 파일 이름을 바꾸거나 경로를 <…>로 감싸 주세요");
   } else if (/(?<!\\)\*\*|(?<!\\)~~/.test(source)) {
-    add("warning", node, "literal-markup", "`**` or `~~` is shown literally here (emphasis that didn't close); check the markers, or escape them with \\");
+    add("warning", node, "literal-markup", "닫히지 않은 `**`나 `~~`가 글자 그대로 나옵니다. 기호를 확인하거나, 글자로 쓰려면 앞에 \\를 붙이세요");
   }
   if (/(?<!\\)\[\^[^\]\s]+\]/.test(source)) {
-    add("warning", node, "literal-markup", "a footnote reference [^…] without a matching definition is shown as text");
+    add("warning", node, "literal-markup", "정의가 없는 각주 [^…]는 글자 그대로 나옵니다. 아래에 [^…]: 내용을 추가하세요");
   }
 }
 
@@ -237,8 +237,8 @@ function checkBareUrl(node: Node, add: Add) {
   if (!literal || url.startsWith("mailto:")) return;
   const host = /^(?:https?:\/\/)?([^/?#]*)/.exec(text)?.[1] ?? "";
   if (HANGUL.test(host) || /\)[가-힣]/.test(text)) {
-    add("error", node, "bare-url", `the link ${text} swallows the Korean text after it; put a space after the URL or write [text](url)`);
+    add("error", node, "bare-url", `주소 ${text}가 뒤의 한글까지 링크로 삼켜 깨진 링크가 됩니다. 주소 뒤에 한 칸 띄우거나 [글자](주소)로 쓰세요`);
   } else if (HANGUL.test(text.slice(-1))) {
-    add("warning", node, "bare-url", `the link ${text} ends in Hangul; if that is a particle (를, 에서, 입니다…) put a space after the URL or write [text](url)`);
+    add("warning", node, "bare-url", `주소 ${text}가 한글로 끝납니다. 조사(를, 에서, 입니다…)라면 주소 뒤에 한 칸 띄우거나 [글자](주소)로 쓰세요`);
   }
 }

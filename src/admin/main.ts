@@ -73,6 +73,9 @@ const ui = {
   newBtn: $<HTMLButtonElement>("new-btn"),
   refreshBtn: $<HTMLButtonElement>("refresh-btn"),
   filterInput: $<HTMLInputElement>("filter-input"),
+  filterChips: $("filter-chips"),
+  tagOptions: $<HTMLDataListElement>("tag-options"),
+  shortcutHint: $("shortcut-hint"),
   listStatus: $("list-status"),
   postList: $<HTMLUListElement>("post-list"),
   editorHeading: $("editor-heading"),
@@ -105,6 +108,7 @@ const ui = {
   imageInput: $<HTMLInputElement>("image-input"),
   pendingImages: $("pending-images"),
   auditSummary: $("audit-summary"),
+  publishChecklist: $("publish-checklist"),
   auditList: $<HTMLUListElement>("audit-list"),
   editorStatus: $("editor-status"),
   deployStatus: $("deploy-status"),
@@ -122,11 +126,46 @@ function setStatus(el: HTMLElement, message: string, tone: Tone = "info") {
   el.dataset["tone"] = tone;
 }
 
-function show(view: keyof typeof views) {
+type View = keyof typeof views;
+let currentView: View = "login";
+/** True while handling Back/Forward, so show() doesn't add another entry. */
+let fromHistory = false;
+
+function show(view: View) {
   for (const [name, el] of Object.entries(views)) el.hidden = name !== view;
   document.title = { login: "로그인", list: "글 목록", editor: "글 편집" }[view] + " · 블로그 관리";
+  // Each view is a history entry, so a phone's Back goes editor -> list
+  // instead of leaving the admin (and dropping the in-memory token).
+  if (view !== currentView && !fromHistory) {
+    if (view === "login") history.replaceState({ view }, "");
+    else history.pushState({ view }, "");
+  }
+  currentView = view;
   window.scrollTo(0, 0);
 }
+
+window.addEventListener("popstate", (event) => {
+  const target = (event.state as { view?: View } | null)?.view ?? "login";
+  fromHistory = true;
+  try {
+    if (currentView === "editor" && target !== "editor") {
+      if (!confirmDiscard()) {
+        // Stay: put the editor entry back.
+        history.pushState({ view: "editor" }, "");
+        return;
+      }
+      openTicket++;
+      editor = null;
+      void openList();
+    } else if (target === "editor" && editor && client) {
+      show("editor");
+    } else if (client) {
+      void openList();
+    }
+  } finally {
+    fromHistory = false;
+  }
+});
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -260,21 +299,44 @@ async function openList() {
       .sort((a, b) => b.pubDate.localeCompare(a.pubDate));
     setStatus(ui.listStatus, posts.length ? `${posts.length}개의 글` : "");
     renderDraftBanner();
+    renderTagOptions();
     renderList();
   } catch (error) {
     handleError(error, ui.listStatus);
   }
 }
 
+let listFilter: "all" | "draft" | "live" | "error" = "all";
+
 function renderList() {
   const query = ui.filterInput.value.trim().toLowerCase();
-  const visible = posts.filter(
-    (post) =>
+  const visible = posts.filter((post) => {
+    if (listFilter === "draft" && !post.draft) return false;
+    if (listFilter === "live" && post.draft) return false;
+    if (listFilter === "error" && !hasErrors(post.findings)) return false;
+    return (
       !query ||
       post.title.toLowerCase().includes(query) ||
       post.tags.some((tag) => tag.toLowerCase().includes(query)) ||
-      post.file.name.toLowerCase().includes(query),
-  );
+      post.file.name.toLowerCase().includes(query) ||
+      post.pubDate.includes(query)
+    );
+  });
+  if (posts.length > 0) {
+    setStatus(ui.listStatus, visible.length === posts.length ? `${posts.length}개의 글` : `${posts.length}개 중 ${visible.length}개`);
+  }
+  // Counts on the chips: how many drafts, published posts and posts with errors.
+  const counts = {
+    all: posts.length,
+    draft: posts.filter((p) => p.draft).length,
+    live: posts.filter((p) => !p.draft).length,
+    error: posts.filter((p) => hasErrors(p.findings)).length,
+  };
+  for (const chip of ui.filterChips.querySelectorAll<HTMLButtonElement>(".chip")) {
+    const key = chip.dataset["filter"] as keyof typeof counts;
+    chip.textContent = `${{ all: "전체", draft: "초안", live: "발행", error: "오류" }[key]} ${counts[key]}`;
+    chip.setAttribute("aria-pressed", String(key === listFilter));
+  }
   if (visible.length === 0) {
     ui.postList.replaceChildren(el("li", { className: "empty" }, query ? "찾는 글이 없습니다." : "아직 글이 없습니다."));
     return;
@@ -308,6 +370,17 @@ function renderList() {
   );
 }
 
+/** Existing tags as suggestions (most used first), so a tag isn't spelled two ways. */
+function renderTagOptions() {
+  const counts = new Map<string, number>();
+  for (const post of posts) for (const tag of post.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  ui.tagOptions.replaceChildren(
+    ...[...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"))
+      .map(([tag, n]) => el("option", { value: tag, label: `${tag} (${n})` })),
+  );
+}
+
 /** An unsaved new post survives a reload in the autosave: offer it. */
 function renderDraftBanner() {
   const saved = readAutosave(null);
@@ -336,6 +409,12 @@ ui.postList.addEventListener("click", (event) => {
   if (path) void openEditor(path);
 });
 ui.filterInput.addEventListener("input", renderList);
+ui.filterChips.addEventListener("click", (event) => {
+  const chip = (event.target as Element).closest<HTMLButtonElement>(".chip");
+  if (!chip) return;
+  listFilter = (chip.dataset["filter"] as typeof listFilter) ?? "all";
+  renderList();
+});
 ui.refreshBtn.addEventListener("click", () => void openList());
 ui.newBtn.addEventListener("click", () => void openEditor(null));
 
@@ -794,6 +873,7 @@ function refreshEditor() {
   const { text } = composePost();
   const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings()];
   renderAudit(findings);
+  renderPublishChecklist();
 
   window.clearTimeout(autosaveTimer);
   const path = editor.path;
@@ -820,6 +900,25 @@ function slugFindings(): Finding[] {
   return advice ? [{ severity: "warning", line: 0, rule: "slug", message: advice }] : [];
 }
 
+/**
+ * For a draft, what publishing will require, before the author unticks
+ * 초안 and meets a wall of errors: body length, sections, fact check.
+ */
+function renderPublishChecklist() {
+  if (!editor || !ui.draft.checked) {
+    ui.publishChecklist.hidden = true;
+    return;
+  }
+  const body = ui.body.value.trim();
+  const sections = (ui.body.value.match(/^##\s/gm) ?? []).length;
+  const mark = (ok: boolean) => (ok ? "✓" : "○");
+  ui.publishChecklist.textContent =
+    `발행 준비: ${mark(body.length >= POST_LIMITS.publishedBodyMin)} 본문 ${body.length.toLocaleString("ko-KR")}/${POST_LIMITS.publishedBodyMin}자 · ` +
+    `${mark(sections >= POST_LIMITS.publishedSectionsMin)} "## " 절 ${sections}/${POST_LIMITS.publishedSectionsMin}개 · ` +
+    `${mark(ui.verified.checked)} 사실 확인`;
+  ui.publishChecklist.hidden = false;
+}
+
 /** Which form field an audit rule is about, for aria-invalid and focus. */
 function fieldFor(finding: Finding): HTMLElement {
   switch (finding.rule) {
@@ -838,12 +937,66 @@ function fieldFor(finding: Finding): HTMLElement {
       return ui.verified;
     case "image":
       return ui.imageUrl;
+    case "required-key":
+    case "type":
+    case "frontmatter":
+      return ui.title;
+    case "base-path":
+      return finding.line === 1 ? ui.imageUrl : ui.body;
     default:
       return ui.body;
   }
 }
 
 const auditedFields = () => [ui.slug, ui.title, ui.desc, ui.tags, ui.pubDate, ui.verified, ui.imageUrl, ui.body];
+
+/** Frontmatter rules, shown with their field name instead of a line. */
+const FIELD_LABELS: Record<string, string> = {
+  slug: "주소",
+  "title-length": "제목",
+  "description-length": "설명",
+  tags: "태그",
+  "pub-date": "발행 시각",
+  "updated-date": "수정 시각",
+  verified: "사실 확인",
+  image: "대표 이미지",
+  "required-key": "속성",
+  type: "속성",
+  frontmatter: "속성",
+};
+
+/**
+ * File line -> line in the body textarea. The composed file is the
+ * frontmatter, one blank line, then the body without its leading blank
+ * lines (serializePost).
+ */
+function bodyLine(fileLine: number, text: string): number {
+  const close = text.indexOf("\n---\n", 3);
+  if (close < 0) return fileLine;
+  const frontmatterLines = text.slice(0, close + 5).split("\n").length - 1;
+  const leading = (/^\s*\n/.exec(ui.body.value)?.[0].match(/\n/g) ?? []).length;
+  return Math.max(1, fileLine - frontmatterLines - 1 + leading);
+}
+
+/** Select a body line and scroll it into view. */
+function jumpToBodyLine(line: number) {
+  const lines = ui.body.value.split("\n");
+  const index = Math.min(Math.max(line, 1), lines.length) - 1;
+  const start = lines.slice(0, index).reduce((n, l) => n + l.length + 1, 0);
+  ui.body.focus();
+  ui.body.setSelectionRange(start, start + (lines[index]?.length ?? 0));
+  const lineHeight = parseFloat(getComputedStyle(ui.body).lineHeight) || 24;
+  ui.body.scrollTop = Math.max(0, (index - 3) * lineHeight);
+  ui.body.scrollIntoView({ block: "nearest" });
+}
+
+/** Take the author to what a finding is about. */
+function revealFinding(finding: Finding) {
+  const field = fieldFor(finding);
+  if (field === ui.imageUrl) ui.imageGroup.open = true;
+  if (field === ui.body && finding.line > 0) jumpToBodyLine(bodyLine(finding.line, composePost().text));
+  else field.focus();
+}
 
 function renderAudit(findings: Finding[]) {
   const errors = findings.filter((f) => f.severity === "error").length;
@@ -855,26 +1008,24 @@ function renderAudit(findings: Finding[]) {
   if (ui.auditSummary.textContent !== summary) ui.auditSummary.textContent = summary;
   const invalid = new Set(findings.filter((f) => f.severity === "error").map(fieldFor));
   for (const field of auditedFields()) field.setAttribute("aria-invalid", String(invalid.has(field)));
+  const text = editor ? composePost().text : "";
   ui.auditList.replaceChildren(
-    ...findings.map((f) =>
-      el(
-        "li",
-        // Rule messages are English; let screen readers switch voice.
-        { dataset: { severity: f.severity }, ...(f.rule === "slug" ? {} : { lang: "en" }) },
-        f.line > 0 ? el("span", { className: "line", lang: "ko" }, `${f.line}행`) : null,
-        f.message,
-      ),
-    ),
+    ...findings.map((f) => {
+      const field = fieldFor(f);
+      const where =
+        field !== ui.body ? (FIELD_LABELS[f.rule] ?? null) : f.line > 0 ? `본문 ${bodyLine(f.line, text)}행` : null;
+      // Each finding is a button that goes to the field or line it is about.
+      const button = el("button", { type: "button", className: "finding" }, where ? el("span", { className: "line" }, where) : null, f.message);
+      button.addEventListener("click", () => revealFinding(f));
+      return el("li", { dataset: { severity: f.severity } }, button);
+    }),
   );
 }
 
-/** After a refused save, take the author to the first field to fix. */
+/** After a refused save, take the author to the first thing to fix. */
 function focusFirstInvalid(findings: Finding[]) {
   const first = findings.find((f) => f.severity === "error");
-  if (!first) return;
-  const field = fieldFor(first);
-  if (field === ui.imageUrl) ui.imageGroup.open = true;
-  field.focus();
+  if (first) revealFinding(first);
 }
 
 ui.form.addEventListener("input", (event) => {
@@ -887,6 +1038,8 @@ ui.form.addEventListener("submit", (event) => event.preventDefault());
    committed together with the post on save. */
 
 const pending = new Map<string, PreparedImage>();
+/** Images committed from this tab: not on the live site until the deploy finishes. */
+const uploaded = new Map<string, PreparedImage>();
 
 function imageFolder(): string {
   if (!editor) return "drafts";
@@ -1023,6 +1176,56 @@ function wrapSelection(before: string, after: string, placeholder: string) {
   const { selectionStart, selectionEnd, value } = ui.body;
   const selected = value.slice(selectionStart, selectionEnd) || placeholder;
   insertText(ui.body, `${before}${selected}${after}`, before.length, before.length + selected.length);
+}
+
+/** Prefix every line the selection touches (or the caret's line). */
+function prefixLines(prefix: string | ((index: number) => string)) {
+  const { selectionStart, selectionEnd, value } = ui.body;
+  const start = value.lastIndexOf("\n", selectionStart - 1) + 1;
+  const endBreak = value.indexOf("\n", selectionEnd);
+  const end = endBreak < 0 ? value.length : endBreak;
+  const lines = value.slice(start, end).split("\n");
+  const next = lines.map((line, i) => `${typeof prefix === "string" ? prefix : prefix(i)}${line}`).join("\n");
+  ui.body.setSelectionRange(start, end);
+  insertText(ui.body, next, 0, next.length);
+}
+
+/** The formatting buttons (mostly for phones, where there are no shortcuts). */
+document.querySelector(".format-tools")?.addEventListener("click", (event) => {
+  const button = (event.target as Element).closest<HTMLButtonElement>("[data-format]");
+  if (!button) return;
+  switch (button.dataset["format"]) {
+    case "h2":
+      prefixLines("## ");
+      break;
+    case "bold":
+      wrapSelection("**", "**", "굵게");
+      break;
+    case "italic":
+      wrapSelection("*", "*", "기울임");
+      break;
+    case "code":
+      wrapSelection("`", "`", "code");
+      break;
+    case "quote":
+      prefixLines("> ");
+      break;
+    case "list":
+      prefixLines("- ");
+      break;
+    case "link": {
+      const { selectionStart, selectionEnd, value } = ui.body;
+      const text = value.slice(selectionStart, selectionEnd) || "링크 텍스트";
+      insertText(ui.body, `[${text}](https://)`, text.length + 3, text.length + 11);
+      break;
+    }
+  }
+});
+
+// Shortcut names follow the platform: ⌘ on Apple devices, Ctrl elsewhere.
+if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+  ui.shortcutHint.textContent = ui.shortcutHint.textContent?.replaceAll("⌘", "Ctrl+") ?? "";
+  ui.saveBtn.querySelector("kbd")?.replaceChildren("Ctrl+S");
 }
 
 /** The letter of a shortcut by physical key, so ⌘B works with a Korean layout (key "ㅠ"). */
@@ -1211,7 +1414,10 @@ async function save() {
 
     if (session.path) clearAutosave(session.path);
     else clearAutosave(null);
-    for (const image of images) pending.delete(image.url);
+    for (const image of images) {
+      pending.delete(image.url);
+      uploaded.set(image.url, image);
+    }
     const summary = summarize({ path: target, name: target.split("/").pop() ?? target, sha, text });
     posts = [summary, ...posts.filter((post) => post.file.path !== target && post.file.path !== session.path)];
     if (editor !== session) return; // defensive: never write into another post's editor
@@ -1324,22 +1530,60 @@ const PREVIEW_STYLE = `
   .lede{color:#9b968f}figure{margin:2rem 0}figcaption{text-align:center;font-size:.85rem;color:#85807a}
   .math-display{overflow-x:auto;margin:1.5rem 0}
   .callout{margin:2rem 0;padding:1rem 1.25rem;border-left:3px solid #e8a849;border-radius:.5rem;background:rgba(232,168,73,.06)}
-  .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}`;
+  .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}
+  .fn-ref a{font-size:.75em;text-decoration:none}.footnotes{margin-top:3rem;padding-top:1rem;border-top:1px solid #1a1a1e;font-size:.9rem;color:#9b968f}.footnotes h2{font-size:.75rem;border:0;margin-top:0}`;
 
-/** Approximate the MDX components so the preview reads like the post. */
-function previewMdx(markdown: string): string {
+/**
+ * Approximate the build for the preview: MDX imports dropped, <Callout> and
+ * <Figure> rewritten, footnotes collected. Code blocks are left exactly as
+ * written (an "import numpy" line inside a fence is code, not MDX).
+ */
+function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
   const attr = (attrs: string, name: string) => attrs.match(new RegExp(`${name}=["']([^"']*)["']`))?.[1] ?? "";
-  return markdown
-    .replace(/^(?:import|export)\s.*$/gm, "")
-    .replace(/<Callout\b([^>]*)>/g, (_, attrs: string) => {
-      const type = attr(attrs, "type") || "note";
-      const title = attr(attrs, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
-      return `<div class="callout callout-${type}"><strong>${title}</strong>\n\n`;
-    })
-    .replace(/<\/Callout>/g, "\n\n</div>")
-    .replace(/<Figure\b([^>]*?)\/>/g, (_, attrs: string) =>
-      `<figure><img src="${attr(attrs, "src")}" alt="${attr(attrs, "alt")}"><figcaption>${attr(attrs, "caption")}</figcaption></figure>`,
+  const escapeAttr = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+  const definitions = new Map<string, string>();
+  const order: string[] = [];
+  let fence: string | null = null;
+  const out: string[] = [];
+  for (const line of markdown.split("\n")) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      out.push(line);
+      continue;
+    }
+    if (/^(?:import|export)\s/.test(line)) continue;
+    const definition = /^\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
+    if (definition?.[1]) {
+      definitions.set(definition[1], definition[2] ?? "");
+      continue;
+    }
+    out.push(
+      line
+        .replace(/<Callout\b([^>]*)>/g, (_, attrs: string) => {
+          const type = attr(attrs, "type") || "note";
+          const title = attr(attrs, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
+          return `<div class="callout callout-${escapeAttr(type)}"><strong>${escapeAttr(title)}</strong>\n\n`;
+        })
+        .replace(/<\/Callout>/g, "\n\n</div>")
+        .replace(/<Figure\b([^>]*?)\/>/g, (_, attrs: string) =>
+          `<figure><img src="${escapeAttr(attr(attrs, "src"))}" alt="${escapeAttr(attr(attrs, "alt"))}"><figcaption>${escapeAttr(attr(attrs, "caption"))}</figcaption></figure>`,
+        )
+        // Footnote references become numbered superscripts, as on the site.
+        .replace(/\[\^([^\]\s]+)\](?!:)/g, (_match, label: string) => {
+          if (!order.includes(label)) order.push(label);
+          const n = order.indexOf(label) + 1;
+          return `<sup class="fn-ref"><a href="#fn-${n}">${n}</a></sup>`;
+        }),
     );
+  }
+  const footnotes = order.filter((label) => definitions.has(label)).map((label) => ({ label, text: definitions.get(label) ?? "" }));
+  return { markdown: out.join("\n"), footnotes };
 }
 
 async function openPreview() {
@@ -1383,9 +1627,15 @@ async function openPreview() {
     ],
   });
 
-  let html = await marked.parse(previewMdx(ui.body.value));
-  // Images that exist only in this tab yet: show them from memory.
-  for (const image of pending.values()) {
+  const source = previewSource(ui.body.value);
+  let html = await marked.parse(source.markdown);
+  if (source.footnotes.length > 0) {
+    const items = await Promise.all(source.footnotes.map(async (note, i) => `<li id="fn-${i + 1}">${await marked.parseInline(note.text)}</li>`));
+    html += `<section class="footnotes"><h2>각주</h2><ol>${items.join("")}</ol></section>`;
+  }
+  // Images this tab added (waiting to upload, or uploaded since the page
+  // loaded and not yet deployed): show them from memory.
+  for (const image of [...pending.values(), ...uploaded.values()]) {
     html = html.split(`src="${image.url}"`).join(`src="data:${image.type};base64,${bytesToBase64(image.bytes)}"`);
   }
   const katexHref = new URL(katexStylesheet, location.href).href;
@@ -1429,5 +1679,6 @@ function handleError(error: unknown, target: HTMLElement) {
 
 void (async () => {
   purgeStoredTokens();
+  history.replaceState({ view: "login" }, "");
   show("login");
 })();

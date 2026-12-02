@@ -124,12 +124,12 @@ export const RESERVED_POST_IDS = ["about", "posts", "admin", "og", "images", "40
  * served by the single-segment route src/pages/[slug].astro.
  */
 export function postIdProblem(id: string): string | null {
-  if (!id) return "the file name has no characters usable in a URL";
+  if (!id) return "파일 이름에 주소로 쓸 수 있는 글자가 없습니다";
   if (id.includes("/")) {
-    return `posts can't live in sub-folders (would be /${id}/); move the file directly into the blog folder`;
+    return `글은 하위 폴더에 둘 수 없습니다(/${id}/가 됨). 파일을 blog 폴더 바로 아래로 옮겨 주세요`;
   }
   if ((RESERVED_POST_IDS as readonly string[]).includes(id)) {
-    return `the address /${id}/ is already used by the site; choose another file name or slug`;
+    return `/${id}/ 주소는 사이트가 이미 쓰고 있습니다. 다른 파일 이름이나 slug를 정해 주세요`;
   }
   return null;
 }
@@ -264,7 +264,7 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
 
   for (const key of REQUIRED_KEYS) {
     if (data[key] === undefined || data[key] === null || data[key] === "") {
-      add("error", 1, "required-key", `missing ${key} in frontmatter`);
+      add("error", 1, "required-key", `frontmatter에 ${key}가 없습니다`);
     }
   }
 
@@ -272,12 +272,12 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
   // audit (and the admin's pre-save check) and then fails the build.
   for (const key of ["draft", "verified", "featured", "math"]) {
     if (data[key] !== undefined && typeof data[key] !== "boolean") {
-      add("error", 1, "type", `${key} must be true or false (found ${JSON.stringify(data[key])})`);
+      add("error", 1, "type", `${key}는 true 또는 false여야 합니다(지금: ${JSON.stringify(data[key])})`);
     }
   }
   for (const key of ["title", "description"]) {
     if (data[key] !== undefined && data[key] !== null && typeof data[key] !== "string") {
-      add("error", 1, "type", `${key} must be text in quotes (found ${JSON.stringify(data[key])})`);
+      add("error", 1, "type", `${key}는 따옴표로 감싼 글자여야 합니다(지금: ${JSON.stringify(data[key])})`);
     }
   }
   const image = data["image"];
@@ -290,11 +290,11 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       image["url"].trim() !== "" &&
       typeof image["alt"] === "string" &&
       image["alt"].trim() !== "";
-    if (!ok) add("error", 1, "image", "image needs both a url and an alt text");
+    if (!ok) add("error", 1, "image", "대표 이미지에는 url과 alt(이미지 설명)가 모두 있어야 합니다");
     else {
       const url = String((image as Record<string, unknown>)["url"]);
       if (url.startsWith("/") && !url.startsWith("//") && url !== base && !url.startsWith(`${base}/`)) {
-        add("error", 1, "base-path", `image url ${url} skips the site base "${base}/" and will 404`);
+        add("error", 1, "base-path", `대표 이미지 주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 이미지가 나오지 않습니다(${base}${url})`);
       }
     }
   }
@@ -302,74 +302,74 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
   const isDraft = data["draft"] === true;
   // Anything but draft: true is published as far as the gate is concerned.
   if (!isDraft && data["verified"] !== true) {
-    add("error", 1, "verified", "published posts must set verified: true");
+    add("error", 1, "verified", "발행하려면 사실 확인을 마치고 verified: true(사실 확인 완료)를 체크해야 합니다");
   }
 
   const title = asString(data["title"])?.trim() ?? "";
   const description = asString(data["description"])?.trim() ?? "";
   if (title && title.length < POST_LIMITS.title.min) {
-    add("error", 1, "title-length", `title is too short (min ${POST_LIMITS.title.min})`);
+    add("error", 1, "title-length", `제목이 너무 짧습니다(${POST_LIMITS.title.min}자 이상)`);
   }
   if (title.length > POST_LIMITS.title.max) {
-    add("error", 1, "title-length", `title is too long (max ${POST_LIMITS.title.max})`);
+    add("error", 1, "title-length", `제목이 너무 깁니다(${POST_LIMITS.title.max}자 이하)`);
   }
   if (description && description.length < POST_LIMITS.description.min) {
-    add("error", 1, "description-length", `description is too short (min ${POST_LIMITS.description.min})`);
+    add("error", 1, "description-length", `설명이 너무 짧습니다(${POST_LIMITS.description.min}자 이상)`);
   }
   if (description.length > POST_LIMITS.description.max) {
-    add("error", 1, "description-length", `description is too long (max ${POST_LIMITS.description.max})`);
+    add("error", 1, "description-length", `설명이 너무 깁니다(${POST_LIMITS.description.max}자 이하)`);
   }
   if (description.length > 160) {
-    add("warning", 1, "description-length", "description over 160 chars is truncated in most search results");
+    add("warning", 1, "description-length", "설명이 160자를 넘으면 대부분의 검색 결과에서 잘립니다");
   }
 
   const tags = data["tags"];
   if (tags !== undefined && !Array.isArray(tags)) {
-    add("error", 1, "tags", "tags must be a list");
+    add("error", 1, "tags", "tags는 목록이어야 합니다(예: [\"구조공학\", \"수치해석\"])");
   } else if (Array.isArray(tags)) {
     if (tags.length > POST_LIMITS.tags.max) {
-      add("error", 1, "tags", `at most ${POST_LIMITS.tags.max} tags`);
+      add("error", 1, "tags", `태그는 ${POST_LIMITS.tags.max}개까지 쓸 수 있습니다`);
     }
     // YAML reads `tags: [2026]` as a number, which the schema rejects.
     if (tags.some((tag) => typeof tag !== "string")) {
-      add("error", 1, "tags", 'every tag must be a string; quote numbers and dates (tags: ["2026"])');
+      add("error", 1, "tags", '태그는 모두 글자여야 합니다. 숫자나 날짜는 따옴표로 감싸 주세요(tags: ["2026"])');
     }
     const lowered = tags.map((tag) => String(tag).trim().toLowerCase());
-    if (lowered.some((tag) => tag === "")) add("error", 1, "tags", "tags must be non-empty strings");
-    if (new Set(lowered).size !== lowered.length) add("error", 1, "tags", "duplicate tags");
+    if (lowered.some((tag) => tag === "")) add("error", 1, "tags", "빈 태그가 있습니다");
+    if (new Set(lowered).size !== lowered.length) add("error", 1, "tags", "같은 태그가 두 번 있습니다");
   }
 
   // Astro uses a frontmatter slug verbatim as the URL path.
   const slug = data["slug"];
   if (slug !== undefined) {
     if (typeof slug !== "string" || slug === "") {
-      add("error", 1, "slug", "slug must be a non-empty string");
+      add("error", 1, "slug", "slug가 비어 있습니다");
     } else if (githubSlug(slug) !== slug) {
-      add("error", 1, "slug", `slug "${slug}" isn't URL-safe; use lowercase letters, digits and hyphens (e.g. "${githubSlug(slug)}")`);
+      add("error", 1, "slug", `slug "${slug}"는 주소에 쓸 수 없습니다. 소문자, 숫자, 한글, 하이픈만 쓰세요(예: "${githubSlug(slug)}")`);
     }
   }
 
   const pub = parseDate(data["pubDate"]);
   if (data["pubDate"] !== undefined && !pub) {
-    add("error", 1, "pub-date", `pubDate ${String(data["pubDate"])} is not a valid date`);
+    add("error", 1, "pub-date", `발행 시각 ${String(data["pubDate"])}을(를) 날짜로 읽을 수 없습니다`);
   }
   if (pub && pub.valueOf() > now) {
-    add("error", 1, "pub-date", `pubDate ${String(data["pubDate"])} is in the future`);
+    add("error", 1, "pub-date", `발행 시각 ${String(data["pubDate"])}이(가) 미래입니다. 정적 사이트라 예약 발행은 되지 않습니다`);
   }
   if (typeof data["pubDate"] === "string" && /\d[T ]\d/.test(data["pubDate"]) && !HAS_OFFSET_RE.test(data["pubDate"].trim())) {
-    add("warning", 1, "pub-date", "pubDate has a time but no UTC offset (e.g. +09:00); YAML reads it as UTC");
+    add("warning", 1, "pub-date", "발행 시각에 시간대(+09:00)가 없어 UTC로 읽힙니다. 저녁에 쓴 글이 다음 날로 표시될 수 있습니다");
   }
   const updated = parseDate(data["updatedDate"]);
   if (data["updatedDate"] !== undefined && !updated) {
-    add("error", 1, "updated-date", "updatedDate is not a valid date");
+    add("error", 1, "updated-date", "수정 시각(updatedDate)을 날짜로 읽을 수 없습니다");
   }
   if (pub && updated && updated < pub) {
-    add("error", 1, "updated-date", "updatedDate is earlier than pubDate");
+    add("error", 1, "updated-date", "수정 시각이 발행 시각보다 이릅니다");
   }
 
   const { prose: noCode, unclosedFenceLine } = maskCode(body);
   if (unclosedFenceLine !== null) {
-    add("error", unclosedFenceLine + 1 + offset, "code-fence", "code fence is never closed");
+    add("error", unclosedFenceLine + 1 + offset, "code-fence", "코드 블록(```)이 닫히지 않았습니다. 이후 본문이 모두 코드로 보입니다");
   }
   const prose = maskMath(noCode);
   const proseLines = prose.split("\n");
@@ -384,13 +384,13 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
 
   for (const heading of headings) {
     if (heading.depth === 1) {
-      add("error", heading.line, "h1", 'body contains a top-level "# " heading; the title is already the <h1>');
+      add("error", heading.line, "h1", '본문에 "# " 제목이 있습니다. 글 제목이 이미 가장 큰 제목이니 절 제목은 "## "로 쓰세요');
     }
   }
   let previousDepth = 1;
   for (const heading of headings) {
     if (heading.depth > previousDepth + 1) {
-      add("warning", heading.line, "heading-order", `heading jumps from h${previousDepth} to h${heading.depth}`);
+      add("warning", heading.line, "heading-order", `제목 단계가 h${previousDepth}에서 h${heading.depth}로 건너뜁니다(목차와 화면 읽기 프로그램이 헷갈립니다)`);
     }
     previousDepth = heading.depth;
   }
@@ -398,30 +398,30 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
   if (!isDraft) {
     const bodyLength = body.trim().length;
     if (bodyLength < POST_LIMITS.publishedBodyMin) {
-      add("error", 0, "body-length", `body is too short for a publishable essay (${bodyLength}/${POST_LIMITS.publishedBodyMin})`);
+      add("error", 0, "body-length", `발행하려면 본문이 ${POST_LIMITS.publishedBodyMin}자 이상이어야 합니다(지금 ${bodyLength}자)`);
     }
     const sections = headings.filter((h) => h.depth === 2);
     if (sections.length < POST_LIMITS.publishedSectionsMin) {
-      add("error", 0, "sections", `expected at least ${POST_LIMITS.publishedSectionsMin} "## " sections (found ${sections.length})`);
+      add("error", 0, "sections", `발행하려면 "## " 절이 ${POST_LIMITS.publishedSectionsMin}개 이상 있어야 합니다(지금 ${sections.length}개)`);
     }
     const generic = sections.find((h) => h.text.trim() === "결론");
-    if (generic) add("error", generic.line, "generic-heading", 'generic heading "결론" remains');
+    if (generic) add("error", generic.line, "generic-heading", '"결론" 같은 막연한 절 제목 대신 내용을 담은 제목을 써 주세요');
   }
 
   proseLines.forEach((line, index) => {
     const lineNo = index + 1 + offset;
-    if (line.includes("—")) add("error", lineNo, "em-dash", "em dash (—) detected");
+    if (line.includes("—")) add("error", lineNo, "em-dash", "em dash(—)가 있습니다. 쉼표, 괄호, 쌍점(:)으로 바꿔 주세요");
     for (const phrase of BROAD_PHRASES) {
-      if (line.includes(phrase)) add("warning", lineNo, "broad-phrase", `broad phrase "${phrase}" needs context`);
+      if (line.includes(phrase)) add("warning", lineNo, "broad-phrase", `"${phrase}" 같은 단정적인 표현에는 근거나 범위를 덧붙여 주세요`);
     }
     for (const match of line.matchAll(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)/g)) {
-      if (!match[1]?.trim()) add("error", lineNo, "image-alt", `image ${match[2]} has no alt text`);
+      if (!match[1]?.trim()) add("error", lineNo, "image-alt", `이미지 ${match[2]}에 설명(alt)이 없습니다. [ ] 안에 무엇을 보여 주는지 적어 주세요`);
     }
     for (const match of line.matchAll(/\]\(\s*<?(\/[^)\s>]*)|\b(?:src|href)=["'](\/[^"']*)/g)) {
       const url = match[1] ?? match[2] ?? "";
       if (url.startsWith("//")) continue;
       if (url !== base && !url.startsWith(`${base}/`)) {
-        add("error", lineNo, "base-path", `root-relative URL ${url} skips the site base "${base}/" and will 404`);
+        add("error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
       }
     }
   });
@@ -449,7 +449,7 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       "error",
       line + 1 + offset,
       "stray-dollar",
-      'two or more "$" in one paragraph will be read as math: write \\$ for a dollar sign, or keep inline math as $x$ on one line',
+      '한 문단에 "$"가 두 개 이상이면 그 사이가 수식으로 읽혀 사라집니다. 달러 기호는 \\$로 쓰고, 인라인 수식은 $x$처럼 한 줄에 쓰세요',
     );
   const flushParagraph = () => {
     if (dollars >= 2) report(paragraphStart);
@@ -473,7 +473,7 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
   flushParagraph();
 
   if (data["math"] !== true && hasMathSyntax(body)) {
-    add("warning", 0, "math", "body contains $...$ math but math: true is not set");
+    add("warning", 0, "math", "본문에 $…$ 수식이 있는데 math: true가 아닙니다(수식 스타일은 자동으로 불러오지만, 표시해 두면 의도가 분명해집니다)");
   }
 
   return findings.sort((a, b) => a.line - b.line);
