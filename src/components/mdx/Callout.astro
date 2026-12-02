@@ -18,7 +18,9 @@ const LABELS = {
   danger: "경고",
 } as const;
 
-const { type = "note", title } = Astro.props;
+// An unknown type (the audit rejects it) still renders as a styled note.
+const type = Astro.props.type && Astro.props.type in LABELS ? Astro.props.type : "note";
+const { title } = Astro.props;
 const label = title ?? LABELS[type];
 ---
 

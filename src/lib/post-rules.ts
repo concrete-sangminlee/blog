@@ -140,7 +140,9 @@ export function maskCode(body: string): { prose: string; unclosedFenceLine: numb
   const lines = body.split("\n");
   let fence: { marker: string; line: number } | null = null;
   // Fences may sit inside blockquotes ("> ```") and list items (indented).
-  const FENCE_OPEN = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})/;
+  // A backtick fence's info string can't contain a backtick (CommonMark),
+  // so "```pip install```" at the start of a line is inline code.
+  const FENCE_OPEN = /^(?:[ \t]*>)*[ \t]*(`{3,}(?![^`\n]*`)|~{3,})/;
   const FENCE_CLOSE = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})\s*$/;
   const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
   let inList = false;
@@ -313,9 +315,23 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
     if (tags.length > POST_LIMITS.tags.max) {
       add("error", 1, "tags", `at most ${POST_LIMITS.tags.max} tags`);
     }
+    // YAML reads `tags: [2026]` as a number, which the schema rejects.
+    if (tags.some((tag) => typeof tag !== "string")) {
+      add("error", 1, "tags", 'every tag must be a string; quote numbers and dates (tags: ["2026"])');
+    }
     const lowered = tags.map((tag) => String(tag).trim().toLowerCase());
     if (lowered.some((tag) => tag === "")) add("error", 1, "tags", "tags must be non-empty strings");
     if (new Set(lowered).size !== lowered.length) add("error", 1, "tags", "duplicate tags");
+  }
+
+  // Astro uses a frontmatter slug verbatim as the URL path.
+  const slug = data["slug"];
+  if (slug !== undefined) {
+    if (typeof slug !== "string" || slug === "") {
+      add("error", 1, "slug", "slug must be a non-empty string");
+    } else if (githubSlug(slug) !== slug) {
+      add("error", 1, "slug", `slug "${slug}" isn't URL-safe; use lowercase letters, digits and hyphens (e.g. "${githubSlug(slug)}")`);
+    }
   }
 
   const pub = parseDate(data["pubDate"]);

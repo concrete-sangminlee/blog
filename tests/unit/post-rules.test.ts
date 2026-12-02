@@ -83,6 +83,11 @@ describe("maskCode", () => {
   it("reports an unclosed fence", () => {
     assert.equal(maskCode("x\n```js\ncode").unclosedFenceLine, 1);
   });
+
+  it("treats ```code``` at the start of a line as inline code, not a fence", () => {
+    // A backtick fence's info string can't contain a backtick.
+    assert.equal(maskCode("```pip install numpy``` 를 실행한다.\n\n다음 문단").unclosedFenceLine, null);
+  });
 });
 
 describe("hasMathSyntax", () => {
@@ -274,6 +279,14 @@ describe("frontmatter types the schema enforces", () => {
     assert.ok(rulesOf({ draft: "false", verified: false }).includes("error:verified"), "string draft is still gated");
     assert.ok(rulesOf({ featured: "yes" }).includes("error:type"));
     assert.ok(rulesOf({ title: 20261104 }).includes("error:type"));
+  });
+
+  it("requires string tags (YAML reads [2026] as a number) and a URL-safe slug", () => {
+    assert.ok(rulesOf({ tags: [2026, "회고"] }).includes("error:tags"));
+    assert.ok(!rulesOf({ tags: ["2026", "회고"] }).includes("error:tags"));
+    assert.ok(rulesOf({ slug: "C# Tips & Tricks" }).includes("error:slug"));
+    assert.ok(!rulesOf({ slug: "csharp-tips" }).includes("error:slug"));
+    assert.ok(!rulesOf({ slug: "구조-해석" }).includes("error:slug"));
   });
 
   it("requires image url and alt, with the site base", () => {

@@ -837,12 +837,12 @@ async function save() {
   const { text, slug } = composePost();
   const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings()];
   const targetFile = editor.path ?? targetPath(slug);
-  if (!hasErrors(findings) && targetFile.endsWith(".mdx")) {
-    // MDX rejects some Markdown habits (<!-- -->, <br>, <url>); the build
-    // would fail on them. The parser is loaded only when saving.
-    const { checkMdxSyntax } = await import("@/lib/mdx-syntax");
+  if (!hasErrors(findings)) {
+    // The checks that need the real parser (MDX syntax and {…}, TeX that
+    // KaTeX rejects, markup that would show literally). Loaded on save.
+    const { checkContent } = await import("@/lib/content-check");
     const { body, bodyStartLine } = parsePost(text);
-    findings.push(...(await checkMdxSyntax(body, bodyStartLine - 1)));
+    findings.push(...(await checkContent(body, { lineOffset: bodyStartLine - 1, mdx: targetFile.endsWith(".mdx"), base: SITE_BASE })));
   }
   if (hasErrors(findings)) {
     renderAudit(findings);
@@ -997,13 +997,18 @@ function previewMdx(markdown: string): string {
 }
 
 async function openPreview() {
-  const [{ Marked }, { default: katex }] = await Promise.all([import("marked"), import("katex")]);
+  const [{ Marked }, { default: katex }, { default: markedCjkFriendly }] = await Promise.all([
+    import("marked"),
+    import("katex"),
+    import("marked-cjk-friendly"),
+  ]);
   const title = ui.title.value.trim() || "(제목 없음)";
   const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
   const tex = (source: string, displayMode: boolean) =>
     katex.renderToString(source, { displayMode, throwOnError: false, output: "html" });
 
-  const marked = new Marked({ gfm: true });
+  // CJK-friendly emphasis, as in the build: **굵게(bold)**는 is bold.
+  const marked = new Marked({ gfm: true }, markedCjkFriendly());
   marked.use({
     extensions: [
       {

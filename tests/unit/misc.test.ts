@@ -62,4 +62,12 @@ describe("getReadingMinutes", () => {
     // One code block adds a fixed skim cost, not 500 lines of reading.
     assert.equal(getReadingMinutes(noise), 1);
   });
+
+  it("doesn't drop prose between a '<' in a formula and a later '>'", () => {
+    const prose = "가".repeat(1800);
+    assert.equal(getReadingMinutes(`조건 $\\lambda < \\lambda_p$ 이면\n\n${prose}\n\n> 반대로 $\\lambda > \\lambda_r$ 이면`), 4);
+    assert.equal(getReadingMinutes(`a < b 이고\n\n${prose}\n\nc -> d`), 4);
+    // Text inside MDX components is still read.
+    assert.equal(getReadingMinutes(`<Callout type="note">\n${prose}\n</Callout>`), 4);
+  });
 });

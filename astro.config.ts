@@ -6,6 +6,8 @@ import { pluginLineNumbers } from "@expressive-code/plugin-line-numbers";
 import tailwindcss from "@tailwindcss/vite";
 import { rehypeHeadingIds, unified } from "@astrojs/markdown-remark";
 import remarkMath from "remark-math";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import rehypeKatex from "rehype-katex";
 import rehypeProse from "./src/lib/markdown/rehype-prose.ts";
 import remarkMathFlag from "./src/lib/markdown/remark-math-flag.ts";
@@ -104,7 +106,14 @@ export default defineConfig({
   },
   markdown: {
     processor: unified({
-      remarkPlugins: [remarkMath, remarkMathFlag],
+      // CommonMark won't close **bold** when a closing parenthesis, quote,
+      // % or code span is followed directly by a Korean particle
+      // (**중요(important)**는 showed the asterisks); these plugins apply
+      // the CJK-friendly rule. src/lib/content-check.ts parses the same way.
+      // Smartypants keeps curly quotes but leaves "--" alone, so CLI flags
+      // (--force) aren't turned into em dashes.
+      smartypants: { dashes: false },
+      remarkPlugins: [remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkMath, remarkMathFlag],
       // Heading ids and TOC text are collected BEFORE KaTeX runs, so a
       // heading such as "## $K$ 값" yields "K 값" rather than KaTeX's
       // MathML + annotation + HTML copies ("KKK 값"). rehypeProse runs last

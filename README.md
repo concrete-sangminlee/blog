@@ -59,12 +59,20 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 
 `type`은 `note`, `tip`, `warning`, `danger` 중 하나입니다. 이미지는 `public/images/`에 두고 `/blog/images/...`로 참조합니다(`/blog`를 빼면 감사에서 오류로 잡힙니다).
 
+`.mdx`에서 본문의 `{…}`는 JavaScript로 실행됩니다(`{1, 2, 3}`이 `3`으로 바뀜). 중괄호를 글자로 쓰려면 `\{ … \}`나 백틱을 쓰세요. 감사가 이를 오류로 잡습니다.
+
+### 한국어 Markdown에서 주의할 점
+
+- `**중요(important)**는`처럼 닫는 `**` 앞이 괄호·따옴표·`%`이고 뒤에 조사가 붙어도 굵게 표시됩니다(CommonMark 기본 규칙과 다르게, [CJK 친화 규칙](https://github.com/tats-u/markdown-cjk-friendly)을 씁니다). admin 미리보기도 같습니다.
+- 주소 뒤에 조사를 바로 붙이면(`https://example.com를`) 조사까지 링크가 됩니다. 한 칸 띄우거나 `[글자](주소)`로 쓰세요. 감사가 잡습니다.
+- `--force`처럼 쓴 하이픈 두 개는 그대로 나옵니다(em dash로 바뀌지 않음).
+
 ## Checks
 
 | 명령 | 내용 |
 | --- | --- |
 | `npm run typecheck` | `astro check`: `.astro`와 `.ts` 전체를 strictest 설정으로 검사 |
-| `npm run audit:blog` | 글 감사: frontmatter 값의 형식(true/false, 따옴표 문자열, 대표 이미지의 url·alt), `.mdx` 문법(`<!-- -->`, `<br>`, `<https://…>`처럼 MDX가 거부하는 표기),  길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 한 문단의 `$` 두 개 이상(수식으로 읽혀 사라짐: 가격은 `\$`로), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지) |
+| `npm run audit:blog` | 글 감사: 빌드와 같은 파서로 읽어 찾는 문제(`.mdx` 문법과 `{…}`, 없는 컴포넌트, KaTeX가 못 그리는 수식, 글자 그대로 보일 `**`·`~~`·공백 든 이미지 경로·정의 없는 각주, 조사를 삼키는 주소, `===` 밑줄 h1), frontmatter 값의 형식(true/false, 따옴표 문자열, 숫자 태그, URL에 못 쓰는 slug, 대표 이미지의 url·alt), 길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 한 문단의 `$` 두 개 이상(수식으로 읽혀 사라짐: 가격은 `\$`로), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지) |
 | `npm test` | 공유 모듈 단위 테스트 (Node 내장 테스트 러너) |
 | `npm run build:fixture` | `tests/fixtures/blog`의 예시 글로 사이트를 `dist-fixture/`에 빌드 |
 | `npm run check:dist` | 빌드 결과의 내부 링크·앵커, 메타데이터, JSON-LD, 소셜 카드 크기, sitemap, 페이지 용량 예산(gzip: HTML 60KB, CSS 70KB, JS 25KB) 검사 |

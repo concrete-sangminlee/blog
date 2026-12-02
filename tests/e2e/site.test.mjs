@@ -91,6 +91,21 @@ describe("fixture build output", () => {
     assert.doesNotMatch(related.slice(0, related.indexOf("</section>")), /attention-basics/, "prev/next are not repeated");
   });
 
+  it("renders CJK emphasis, keeps -- as typed, and labels math headings as shown", async () => {
+    const plain = await read("plain-markdown-post/index.html");
+    assert.match(plain, /<strong>중요\(important\)<\/strong>는/);
+    assert.match(plain, /<em>기울임\(italic\)<\/em>은/);
+    assert.match(plain, /<del>취소\(strike\)<\/del>는/);
+    assert.match(plain, /<strong>12\.5%<\/strong>이다/);
+    assert.match(plain, /옵션 --force 는/);
+    assert.doesNotMatch(plain, /\u2014force/);
+    const column = await read("column-buckling-notes/index.html");
+    assert.match(column, /data-toc-slug="강성-행렬-mathbfk의-조립"[^>]*>\s*강성 행렬 K의 조립\s*</);
+    assert.match(column, /aria-label="‘강성 행렬 K의 조립’ 섹션 링크"/);
+    // TeX may remain in KaTeX's MathML annotation, but not in TOC text.
+    assert.doesNotMatch(column, /data-toc-slug="[^"]*"[^>]*>[^<]*\\/);
+  });
+
   it("localises Expressive Code and highlights common fence aliases", async () => {
     const html = await read("structural-analysis-notes/index.html");
     assert.doesNotMatch(html, /Copy to clipboard|Copied!|Terminal window/);

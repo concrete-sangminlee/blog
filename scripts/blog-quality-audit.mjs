@@ -12,7 +12,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { auditPost, postIdFromPath, postIdProblem } from "../src/lib/post-rules.ts";
 import { parsePost } from "../src/lib/frontmatter.ts";
-import { checkMdxSyntax } from "../src/lib/mdx-syntax.ts";
+import { checkContent } from "../src/lib/content-check.ts";
 
 // `--flag` and `--flag=value`; `--show-warnings=true` keeps working too.
 const args = new Map(
@@ -48,13 +48,13 @@ for (const file of files) {
   const rel = path.relative(ROOT, file);
   const source = await readFile(file, "utf8");
   const findings = auditPost(source);
-  if (file.endsWith(".mdx")) {
-    try {
-      const { body, bodyStartLine } = parsePost(source);
-      findings.push(...(await checkMdxSyntax(body, bodyStartLine - 1)));
-    } catch {
-      /* frontmatter errors are already reported */
-    }
+  // Parser-level checks: MDX syntax and {…}, TeX, literal markup, bare
+  // URLs swallowing Korean particles, setext h1, reference-link bases.
+  try {
+    const { body, bodyStartLine } = parsePost(source);
+    findings.push(...(await checkContent(body, { lineOffset: bodyStartLine - 1, mdx: file.endsWith(".mdx") })));
+  } catch {
+    /* frontmatter errors are already reported */
   }
   for (const finding of findings) {
     const where = finding.line > 0 ? `${rel}:${finding.line}` : rel;

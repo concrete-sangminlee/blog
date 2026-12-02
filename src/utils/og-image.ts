@@ -56,13 +56,30 @@ const h = (
   children?: Node | string | (Node | string)[],
 ): Node => ({ type, props: { style, ...(children !== undefined && { children }) } });
 
-/** Title size steps down for long titles so they stay within 3 lines. */
+const ZWSP = "\u200B";
+
+/**
+ * Let satori wrap long code identifiers (torch.nn.functional.scaled_dot_…,
+ * sklearn.model_selection.TimeSeriesSplit): word-break: keep-all never
+ * breaks inside them, so they ran off the card. A zero-width space after
+ * . _ / - : in ASCII runs longer than 20 characters is a break chance.
+ */
+export function breakableTitle(title: string): string {
+  return title.replace(/[\x21-\x7E]{21,}/g, (run) => run.replace(/([._/\-:])(?=[\x21-\x7E])/g, `$1${ZWSP}`));
+}
+
+const units = (text: string) => Array.from(text).reduce((n, c) => n + (/[\x00-\x7F]/.test(c) ? 0.55 : 1), 0);
+
+/**
+ * Title size steps down for long titles so they stay within 3 lines, and
+ * for a long unbreakable token so it fits the ~1000px line.
+ */
 function titleSize(title: string): number {
-  const units = Array.from(title).reduce((n, c) => n + (/[\x00-\x7F]/.test(c) ? 0.55 : 1), 0);
-  if (units <= 16) return 72;
-  if (units <= 28) return 64;
-  if (units <= 44) return 56;
-  return 48;
+  const total = units(title);
+  const longest = Math.max(0, ...breakableTitle(title).split(/[\s\u200B]+/).map(units));
+  const byTotal = total <= 16 ? 72 : total <= 28 ? 64 : total <= 44 ? 56 : 48;
+  const byToken = longest <= 22 ? 72 : longest <= 25 ? 64 : longest <= 28 ? 56 : 48;
+  return Math.min(byTotal, byToken);
 }
 
 function card(options: SocialCardOptions): Node {
@@ -132,7 +149,7 @@ function card(options: SocialCardOptions): Node {
               lineClamp: 3,
               display: "block",
             },
-            options.title,
+            breakableTitle(options.title),
           ),
           h(
             "div",
@@ -207,7 +224,7 @@ export function renderSocialCardSvg(options: SocialCardOptions): Promise<string>
           // (Hanja, emoji, symbols such as ∇). Those would render as boxes,
           // so record them and tell the author at build time.
           loadAdditionalAsset: async (_code: string, segment: string) => {
-            missing.add(segment);
+            if (segment.replaceAll(ZWSP, "")) missing.add(segment);
             return [];
           },
         }),
