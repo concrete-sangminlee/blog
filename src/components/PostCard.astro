@@ -14,6 +14,9 @@ interface Props {
 const { post, index = 0, headingLevel = 3 } = Astro.props;
 const { title, description, pubDate, tags, featured, draft } = post.data;
 const imageUrl = getPostThumbnail(post);
+// The generated card repeats the title and description below it; on a
+// phone it would shrink to unreadable 5-7px text, so it is desktop-only.
+const generatedThumb = !post.data.image;
 const Heading = headingLevel === 2 ? "h2" : "h3";
 
 const postHref = href(`/${post.id}/`);
@@ -27,11 +30,13 @@ const truncatedDesc =
 >
   <a href={postHref} class="post-card-link">
     <div class="post-card-inner">
-      <div class="post-card-media">
+      <div class:list={["post-card-media", { "post-card-media-generated": generatedThumb }]}>
+        {/* Lazy for generated cards: a lazy image inside display:none is
+            never fetched, so phones don't download what they hide. */}
         <img
           src={imageUrl}
           alt=""
-          loading={index === 0 ? "eager" : "lazy"}
+          loading={index === 0 && !generatedThumb ? "eager" : "lazy"}
           decoding="async"
           fetchpriority={index === 0 ? "high" : "auto"}
           width={SOCIAL_IMAGE_WIDTH}
@@ -40,25 +45,27 @@ const truncatedDesc =
         />
       </div>
 
-      <div class="post-card-meta">
-        <time datetime={pubDate.toISOString()}>{formatDateShort(pubDate)}</time>
-        {featured && <span class="featured-badge">추천</span>}
-        {draft && <span class="draft-badge">초안</span>}
-      </div>
-
-      <Heading class="post-card-title" transition:name={`post-title-${post.id}`}>
-        {title}
-      </Heading>
-
-      <p class="post-card-desc">{truncatedDesc}</p>
-
-      {tags.length > 0 && (
-        <div class="post-card-tags">
-          {tags.map((tag) => (
-            <span class="tag-pill">{tag}</span>
-          ))}
+      <div class="post-card-body">
+        <div class="post-card-meta">
+          <time datetime={pubDate.toISOString()}>{formatDateShort(pubDate)}</time>
+          {featured && <span class="featured-badge">추천</span>}
+          {draft && <span class="draft-badge">초안</span>}
         </div>
-      )}
+
+        <Heading class="post-card-title" transition:name={`post-title-${post.id}`}>
+          {title}
+        </Heading>
+
+        <p class="post-card-desc">{truncatedDesc}</p>
+
+        {tags.length > 0 && (
+          <div class="post-card-tags">
+            {tags.map((tag) => (
+              <span class="tag-pill">{tag}</span>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   </a>
 </article>
@@ -79,8 +86,11 @@ const truncatedDesc =
     to { opacity: 1; transform: translateY(0); }
   }
 
+  /* The negative margin pulls the hover surface outward so the card's
+     text lines up with the page title and section headers. */
   .post-card-link {
     display: block;
+    margin-inline: -1.5rem;
     text-decoration: none;
     color: inherit;
     padding: 1.5rem;
@@ -100,7 +110,8 @@ const truncatedDesc =
     color: var(--accent);
   }
 
-  .post-card-inner {
+  .post-card-inner,
+  .post-card-body {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
@@ -114,6 +125,33 @@ const truncatedDesc =
     border: 1px solid var(--border);
     background: var(--bg-surface-hover);
     margin-bottom: 0.65rem;
+  }
+
+  @media (max-width: 639.98px) {
+    .post-card-media-generated {
+      display: none;
+    }
+  }
+
+  /* Thumbnail beside the text: a list shows several posts per screen
+     instead of one full-width card each. */
+  @media (min-width: 640px) {
+    .post-card-inner {
+      display: grid;
+      grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
+      gap: 1.75rem;
+      align-items: start;
+    }
+
+    .post-card-media {
+      margin-bottom: 0;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .post-card-inner {
+      grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
+    }
   }
 
   .post-card-media img {
@@ -137,10 +175,9 @@ const truncatedDesc =
     display: inline-flex;
     align-items: center;
     padding: 0.1rem 0.5rem;
-    font-size: 0.65rem;
+    font-size: 0.7rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.02em;
     color: var(--accent);
     background: var(--accent-subtle);
     border: 1px solid rgba(232, 168, 73, 0.15);
@@ -189,7 +226,7 @@ const truncatedDesc =
   .tag-pill {
     display: inline-block;
     padding: 0.1rem 0.55rem;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     color: var(--text-muted);
     border: 1px solid var(--border);
     border-radius: 9999px;

@@ -60,6 +60,12 @@ const index = JSON.stringify(posts.map((post) => ({ id: post.id, title: post.dat
     justify-content: center;
   }
 
+  /* Vertically centred already; the shared intro offset would push it
+     below the middle. */
+  .error-page :global(.page-intro) {
+    padding-top: 0;
+  }
+
   .did-you-mean {
     margin: 0 auto;
     max-width: 36rem;
@@ -86,10 +92,9 @@ const index = JSON.stringify(posts.map((post) => ({ id: post.id, title: post.dat
   .recent-title {
     margin-bottom: 0.75rem;
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    letter-spacing: 0.05em;
     color: var(--text-muted);
   }
 

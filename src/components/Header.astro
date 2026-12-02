@@ -7,11 +7,16 @@ const currentPath = Astro.url.pathname;
 ---
 
 <noscript>
-  <!-- The mobile menu is JS-only. Without JS the button would render
-       but do nothing, so hide them instead of leaving dead chrome. -->
+  <!-- The mobile menu is JS-only. Without JS the button would do nothing,
+       so phones get the links as a row in a header that scrolls away
+       (a fixed header that tall would cover the page title). -->
   <style>
     #mobile-menu-btn { display: none !important; }
-    #mobile-nav { display: flex !important; flex-direction: column; }
+    @media (max-width: 767.98px) {
+      #site-header { position: static !important; }
+      .header-spacer { display: none !important; }
+      #mobile-nav { display: flex !important; flex-direction: row; flex-wrap: wrap; }
+    }
   </style>
 </noscript>
 
@@ -116,10 +121,13 @@ const currentPath = Astro.url.pathname;
     height: calc(4rem + env(safe-area-inset-top));
   }
 
+  /* Unprefixed only: with both spellings the CSS minifier keeps just the
+     -webkit- one, which Chromium ignores, so the live header had no blur.
+     The background is opaque enough to stay legible where blur is
+     unsupported. */
   #site-header.scrolled {
-    background-color: color-mix(in srgb, var(--bg) 85%, transparent);
+    background-color: color-mix(in srgb, var(--bg) 92%, transparent);
     backdrop-filter: blur(16px) saturate(1.2);
-    -webkit-backdrop-filter: blur(16px) saturate(1.2);
     border-bottom: 1px solid var(--border);
   }
 
@@ -212,9 +220,15 @@ const currentPath = Astro.url.pathname;
   /* Mobile nav */
   #mobile-nav {
     border-top: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 95%, transparent);
+    background: color-mix(in srgb, var(--bg) 97%, transparent);
     backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+  }
+
+  @media (forced-colors: active) {
+    #site-header.scrolled,
+    #mobile-nav {
+      background: Canvas;
+    }
   }
 </style>
 

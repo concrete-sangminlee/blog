@@ -91,6 +91,16 @@ describe("fixture build output", () => {
     assert.doesNotMatch(related.slice(0, related.indexOf("</section>")), /attention-basics/, "prev/next are not repeated");
   });
 
+  it("localises Expressive Code and highlights common fence aliases", async () => {
+    const html = await read("structural-analysis-notes/index.html");
+    assert.doesNotMatch(html, /Copy to clipboard|Copied!|Terminal window/);
+    assert.match(html, /title="코드 복사" data-copied="복사했습니다"/);
+    // ```fortran is Shiki's fortran-free-form: coloured, not plain text.
+    const plain = await read("plain-markdown-post/index.html");
+    const fortran = plain.slice(plain.indexOf("program"), plain.indexOf("end program"));
+    assert.match(fortran, /style="--0:#/);
+  });
+
   it("uses the vector card as the list thumbnail", async () => {
     assert.match(await read("posts/index.html"), /src="\/blog\/og\/attention-basics\.svg"/);
     const svg = await read("og/attention-basics.svg");
@@ -259,10 +269,157 @@ describe("fixture site in a browser", () => {
 
   it("numbers code lines only where the author asked", async () => {
     const html = await read("structural-analysis-notes/index.html");
-    const python = html.slice(html.indexOf('aria-label="코드: deflection.py"'), html.indexOf('aria-label="코드 블록 2 (bash)"'));
+    const python = html.slice(html.indexOf('aria-label="코드 블록 1: deflection.py"'), html.indexOf('aria-label="코드 블록 2 (bash)"'));
     const bash = html.slice(html.indexOf('aria-label="코드 블록 2 (bash)"'));
     assert.match(python, /class="gutter"/);
     assert.doesNotMatch(bash.slice(0, bash.indexOf("</pre>")), /class="gutter"/);
+  });
+
+  it("keeps units, symbols and column alignment in table headers and tags", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    const header = await page.evaluate(() => {
+      const th = document.querySelector(".prose th:nth-child(2)");
+      return { text: th.innerText, align: getComputedStyle(th).textAlign, chip: document.querySelector(".tag-chip").innerText };
+    });
+    // innerText applies text-transform, so "(MM)" would mean the unit changed.
+    assert.equal(header.text, "해석해 (mm)");
+    assert.equal(header.align, "right", "a ---: column keeps its alignment in the header");
+    assert.equal(header.chip, "구조공학");
+    await page.context().close();
+  });
+
+  it("lays out the empty live site, the skip target and the scrolled header cleanly", async () => {
+    const real = await serveDist(path.resolve("dist"));
+    try {
+      const tops = [];
+      for (const pathname of ["/blog/", "/blog/posts/", "/blog/about/"]) {
+        for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+          const context = await browser.newContext({ viewport });
+          const page = await context.newPage();
+          await page.goto(`${real.origin}${pathname}`);
+          const m = await page.evaluate(() => ({
+            footer: document.querySelector(".footer").getBoundingClientRect().bottom,
+            h1: document.querySelector("h1").getBoundingClientRect().top,
+          }));
+          assert.ok(m.footer >= viewport.height - 1, `${pathname} @${viewport.width}: footer ends at ${m.footer}, window is ${viewport.height}`);
+          tops.push(`${viewport.width}:${Math.round(m.h1)}`);
+          if (pathname === "/blog/" && viewport.width === 1440) {
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Enter");
+            const focus = await page.evaluate(() => [document.activeElement.id, getComputedStyle(document.activeElement).outlineStyle]);
+            assert.deepEqual(focus, ["main-content", "none"], "the skip target is not outlined as a page-sized box");
+          }
+          await context.close();
+        }
+      }
+      // The title sits at the same height on every top-level page.
+      assert.equal(new Set(tops.filter((t) => t.startsWith("1440"))).size, 1, tops.join(" "));
+      assert.equal(new Set(tops.filter((t) => t.startsWith("390"))).size, 1, tops.join(" "));
+    } finally {
+      await real.close();
+    }
+
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.mouse.wheel(0, 1200);
+    await page.waitForFunction(() => document.getElementById("site-header").classList.contains("scrolled"));
+    // A minifier once kept only -webkit-backdrop-filter, which Chromium ignores.
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById("site-header")).backdropFilter), "none");
+    const selection = await page.evaluate(() => getComputedStyle(document.body, "::selection").backgroundColor);
+    assert.ok(Number(selection.match(/[\d.]+(?=\)$)/)?.[0] ?? 1) >= 0.25, `selection is visible (${selection})`);
+    await page.context().close();
+  });
+
+  it("lists posts compactly with text aligned to the page title", async () => {
+    const { page } = await open("/blog/posts/", { viewport: { width: 1440, height: 900 } });
+    const m = await page.evaluate(() => ({
+      heights: [...document.querySelectorAll(".post-card")].map((c) => c.getBoundingClientRect().height),
+      media: document.querySelector(".post-card-media").getBoundingClientRect().left,
+      h1: document.querySelector("h1").getBoundingClientRect().left,
+    }));
+    assert.ok(m.heights.every((h) => h < 300), `cards are ${m.heights.join(", ")}px tall`);
+    assert.ok(Math.abs(m.media - m.h1) <= 2, "thumbnail column starts at the page grid");
+    await page.context().close();
+
+    const { page: phone } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, isMobile: true });
+    await phone.waitForLoadState("networkidle");
+    const p = await phone.evaluate(() => ({
+      title: document.querySelector(".post-card-title").getBoundingClientRect().left,
+      h1: document.querySelector("h1").getBoundingClientRect().left,
+      fetched: performance.getEntriesByType("resource").filter((e) => e.name.includes("/og/")).length,
+    }));
+    assert.ok(Math.abs(p.title - p.h1) <= 2, "card text lines up with the title on a phone");
+    assert.equal(p.fetched, 0, "phones neither show nor download the generated card thumbnails");
+    await phone.context().close();
+  });
+
+  it("never strands a meta separator, and keeps wide content inside the column", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 320, height: 700 } });
+    const firstOnLine = await page.evaluate(() => {
+      const box = document.querySelector(".post-meta").getBoundingClientRect();
+      // Items starting a line sit left of the clip box: their "·" is hidden.
+      return [...document.querySelectorAll(".post-meta-row > *")]
+        .filter((el) => el.getBoundingClientRect().left - box.left < 1)
+        .map((el) => el.getBoundingClientRect().left - box.left);
+    });
+    assert.ok(firstOnLine.length >= 2, "the meta row wraps at 320px");
+    await page.context().close();
+
+    const { page: math } = await open("/blog/column-buckling-notes/", { viewport: { width: 375, height: 740 }, isMobile: true });
+    const tagged = math.locator(".katex-display:has(.katex-tag)");
+    await tagged.scrollIntoViewIfNeeded();
+    const t = await math.evaluate(() => {
+      const d = document.querySelector(".katex-display:has(.katex-tag)");
+      const bases = d.querySelectorAll(".katex-html > .katex-base");
+      return {
+        tag: d.querySelector(".katex-tag").getBoundingClientRect().left,
+        formulaEnd: bases[bases.length - 1].getBoundingClientRect().right,
+        focusable: d.getAttribute("tabindex"),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    assert.ok(t.tag >= t.formulaEnd - 1, "the equation number follows the formula instead of covering it");
+    assert.equal(t.focusable, "0", "a formula that scrolls can be scrolled from the keyboard");
+    assert.ok(t.overflow <= 0);
+    await math.context().close();
+
+    const { page: video } = await open("/blog/plain-markdown-post/", { viewport: { width: 375, height: 740 }, isMobile: true });
+    const v = await video.evaluate(() => ({
+      iframe: document.querySelector(".prose iframe").getBoundingClientRect().width,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }));
+    assert.ok(v.iframe <= 340 && v.overflow <= 0, `a 560px YouTube embed fits (${v.iframe}px, overflow ${v.overflow})`);
+    await video.context().close();
+  });
+
+  it("prints code, tables and collapsed details in full on light paper", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    await page.emulateMedia({ media: "print" });
+    const p = await page.evaluate(() => ({
+      pre: getComputedStyle(document.querySelector(".expressive-code pre")).overflowX,
+      wrap: getComputedStyle(document.querySelector(".expressive-code .ec-line .code")).whiteSpace,
+      table: getComputedStyle(document.querySelector(".table-scroll")).overflowX,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+    }));
+    assert.deepEqual(p, { pre: "visible", wrap: "pre-wrap", table: "visible", scheme: "light" });
+    await page.context().close();
+  });
+
+  it("keeps navigation usable without JavaScript and in forced-colors mode", async () => {
+    const { page } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+    const phone = await page.evaluate(() => ({
+      header: document.getElementById("site-header").getBoundingClientRect().bottom,
+      h1: document.querySelector("h1").getBoundingClientRect().top,
+    }));
+    assert.ok(phone.h1 >= phone.header, "the no-JS menu does not cover the title");
+    await page.setViewportSize({ width: 1360, height: 900 });
+    const navs = await page.evaluate(() => [...document.querySelectorAll("#site-header nav")].filter((n) => n.offsetParent !== null).length);
+    assert.equal(navs, 1, "desktop shows one navigation, not both");
+    await page.context().close();
+
+    const { page: forced } = await open("/blog/", { forcedColors: "active" });
+    const current = await forced.evaluate(() => getComputedStyle(document.querySelector('nav a[aria-current="page"]')).textDecorationLine);
+    assert.equal(current, "underline", "the current page is marked without colour");
+    await forced.context().close();
   });
 
   it("navigates between posts with the client router and keeps scripts alive", async () => {
