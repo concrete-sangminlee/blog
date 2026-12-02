@@ -104,19 +104,20 @@ export async function prepareImage(file: File, folder: string, siteBase: string)
     width = Math.round(bitmap.width * scale);
     height = Math.round(bitmap.height * scale);
 
-    let blob = await encode(bitmap, width, height, "image/webp");
-    // Browsers without a WebP encoder silently return PNG. Re-encode as PNG
-    // explicitly (lossless, keeps transparency); the size check below then
-    // keeps the original file unless resizing made the new one necessary.
-    if (blob.type !== "image/webp") blob = await encode(bitmap, width, height, "image/png");
-    bitmap.close();
-
-    const encoded = new Uint8Array(await blob.arrayBuffer());
-    const resized = scale < 1;
-    if (resized || encoded.byteLength < original.byteLength || file.type === "image/bmp") {
-      bytes = encoded;
-      type = blob.type;
+    // Always re-encode: the original file can carry EXIF metadata (GPS
+    // position, camera serial) that must not be published, and canvas
+    // output carries none. WebP first; when that isn't smaller than the
+    // source, the source's own format re-encoded is often smaller still.
+    // Browsers without a WebP encoder silently return PNG.
+    const candidates = [await encode(bitmap, width, height, "image/webp")];
+    if (file.type === "image/jpeg") candidates.push(await encode(bitmap, width, height, "image/jpeg"));
+    if (candidates[0]?.type !== "image/webp" || file.type === "image/png") {
+      candidates.push(await encode(bitmap, width, height, "image/png"));
     }
+    bitmap.close();
+    const best = candidates.reduce((a, b) => (b.size < a.size ? b : a));
+    bytes = new Uint8Array(await best.arrayBuffer());
+    type = best.type;
   }
 
   const ext = EXTENSIONS[type] ?? "bin";

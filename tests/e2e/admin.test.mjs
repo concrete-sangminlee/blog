@@ -10,6 +10,7 @@
  *   DIST_DIR=dist node --test tests/e2e/admin.test.mjs
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -96,18 +97,58 @@ function webpSize(buf) {
 
 /** In-memory GitHub: path -> { text, sha }. */
 let repo;
+/** Every file change, in order: { method: "PUT" | "DELETE", path, ... }. */
 let commits;
+/** Every commit (push to main): { message, paths }. */
+let pushes;
+let headOid;
 let shaCounter;
 /** How the fake Actions API answers: "success" | "failure" | "forbidden". */
 let deployMode;
 let deployPolls;
-/** Milliseconds the fake API waits before answering a PUT. */
+/** Milliseconds the fake API waits before answering a commit. */
 let putDelay;
 
-function graphql(body) {
+/** Git's blob id, as GitHub (and the admin) compute it. */
+const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest("hex");
+
+async function graphql(body) {
   const { query, variables } = body;
   if (query.includes("viewerPermission")) {
     return { data: { viewer: { login: "tester" }, repository: { viewerPermission: "WRITE" } } };
+  }
+  if (query.includes("createCommitOnBranch")) {
+    if (putDelay) await new Promise((resolve) => setTimeout(resolve, putDelay));
+    const { input } = variables;
+    if (input.expectedHeadOid !== headOid) {
+      return { errors: [{ type: "STALE_DATA", message: `Expected branch to point to "${input.expectedHeadOid}" but it did not` }] };
+    }
+    const paths = [];
+    for (const { path, contents } of input.fileChanges.additions) {
+      const bytes = Buffer.from(contents, "base64");
+      const text = bytes.toString("utf8");
+      repo.set(path, { text, sha: gitBlobSha(bytes) });
+      commits.push({ method: "PUT", path, message: input.message.headline, text, bytes, branch: input.branch.branchName });
+      paths.push(path);
+    }
+    for (const { path } of input.fileChanges.deletions) {
+      repo.delete(path);
+      commits.push({ method: "DELETE", path, message: input.message.headline });
+      paths.push(path);
+    }
+    headOid = `commit-sha${++shaCounter}`;
+    pushes.push({ message: input.message.headline, paths });
+    return { data: { createCommitOnBranch: { commit: { oid: headOid, url: `https://github.com/x/commit/${headOid}` } } } };
+  }
+  if (query.includes("qualifiedName")) {
+    // The head and the current blob of each file a commit expects.
+    const fields = { ref: { target: { oid: headOid } } };
+    for (const [key, value] of Object.entries(variables)) {
+      if (!/^e\d+$/.test(key)) continue;
+      const file = repo.get(String(value).replace(/^main:/, ""));
+      fields[`f${key.slice(1)}`] = file ? { oid: file.sha } : null;
+    }
+    return { data: { repository: fields } };
   }
   if ("e0" in variables) {
     // missingFiles(): one aliased object() per path.
@@ -120,6 +161,13 @@ function graphql(body) {
     return { data: { repository: fields } };
   }
   const expr = variables.expr.replace(/^main:/, "");
+  if (query.includes("entries { path type }")) {
+    // listPaths(): one level of a folder.
+    const entries = [...repo.keys()]
+      .filter((p) => p.startsWith(`${expr}/`) && !p.slice(expr.length + 1).includes("/"))
+      .map((p) => ({ path: p, type: "blob" }));
+    return { data: { repository: { object: entries.length ? { entries } : null } } };
+  }
   if (query.includes("entries")) {
     const entries = [...repo.entries()]
       .filter(([p]) => p.startsWith(`${expr}/`))
@@ -136,7 +184,7 @@ async function installFakeGitHub(page) {
     const url = new URL(request.url());
     assert.equal(request.headers()["authorization"], "Bearer test-token");
     if (url.pathname === "/graphql") {
-      return route.fulfill({ json: graphql(request.postDataJSON()) });
+      return route.fulfill({ json: await graphql(request.postDataJSON()) });
     }
     if (url.pathname === "/repos/concrete-sangminlee/blog/actions/runs") {
       if (deployMode === "forbidden") {
@@ -159,31 +207,8 @@ async function installFakeGitHub(page) {
             ];
       return route.fulfill({ json: { workflow_runs: runs } });
     }
-    const match = url.pathname.match(/^\/repos\/concrete-sangminlee\/blog\/contents\/(.+)$/);
-    if (!match) return route.fulfill({ status: 404, json: { message: "Not Found" } });
-    const path = decodeURIComponent(match[1]);
-    const payload = request.postDataJSON();
-    const existing = repo.get(path);
-    if (request.method() === "PUT") {
-      if (putDelay) await new Promise((resolve) => setTimeout(resolve, putDelay));
-      if (existing && payload.sha !== existing.sha) {
-        return route.fulfill({ status: 409, json: { message: "sha mismatch" } });
-      }
-      if (!existing && payload.sha) return route.fulfill({ status: 422, json: { message: "sha given for new file" } });
-      const bytes = Buffer.from(payload.content, "base64");
-      const text = bytes.toString("utf8");
-      const sha = `sha${++shaCounter}`;
-      repo.set(path, { text, sha });
-      commits.push({ method: "PUT", path, message: payload.message, text, bytes, branch: payload.branch });
-      return route.fulfill({ json: { content: { sha }, commit: { sha: `commit-${sha}`, html_url: "https://github.com/x/commit/1" } } });
-    }
-    if (request.method() === "DELETE") {
-      if (!existing || payload.sha !== existing.sha) return route.fulfill({ status: 409, json: { message: "sha mismatch" } });
-      repo.delete(path);
-      commits.push({ method: "DELETE", path, message: payload.message });
-      return route.fulfill({ json: {} });
-    }
-    return route.fulfill({ status: 405, json: { message: "unexpected" } });
+    // Writes go through createCommitOnBranch; the REST contents API is unused.
+    return route.fulfill({ status: 405, json: { message: `unexpected ${request.method()} ${url.pathname}` } });
   });
 }
 
@@ -209,8 +234,13 @@ describe("admin", () => {
   });
 
   beforeEach(async () => {
-    repo = new Map([[`${DIR}/eureka.mdx`, { text: KOREAN_POST, sha: "sha0" }]]);
+    repo = new Map([
+      [`${DIR}/eureka.mdx`, { text: KOREAN_POST, sha: "sha0" }],
+      ["public/images/cover.png", { text: "", sha: "cover" }],
+    ]);
     commits = [];
+    pushes = [];
+    headOid = "head0";
     shaCounter = 0;
     deployMode = "success";
     deployPolls = 0;
@@ -316,13 +346,52 @@ describe("admin", () => {
     assert.equal(repo.get(`${DIR}/eureka.mdx`).sha, "sha-other");
 
     // Following the hint (back to the list, reopen) must offer the autosave.
-    await page.waitForTimeout(1000); // autosave debounce
     await page.click("#back-btn");
     await page.locator("#view-list:not([hidden])").waitFor();
-    page.__dialogs.length = 0;
-    await openPost(page);
-    assert.ok(page.__dialogs.some((m) => m.includes("자동 저장된 내용")), "restore prompt offered");
+    assert.equal(await page.locator(".badge", { hasText: "자동 저장본" }).count(), 1, "the list marks the post");
+    await page.locator(".post-open").first().click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    assert.match(await page.locator("#choice-message").textContent(), /자동 저장된 내용/);
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "자동 저장본" }).waitFor();
     assert.equal(await page.inputValue("#ed-desc"), "다른 곳에서 동시에 고친 경우를 확인하는 설명입니다.");
+
+    // Saving now merges: the other device's body change is kept, not reverted.
+    repo.set(`${DIR}/eureka.mdx`, { text: KOREAN_POST.replace("천천히", "느리게").replace("## 현실의 발견", "다른 기기에서 쓴 문단.\n\n## 현실의 발견"), sha: "sha-other" });
+    await page.click("#back-btn");
+    await page.locator(".post-open").first().click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "합쳐 불러왔습니다" }).waitFor();
+    assert.match(await page.inputValue("#ed-body"), /다른 기기에서 쓴 문단/, "remote body taken where only GitHub changed it");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    const saved = repo.get(`${DIR}/eureka.mdx`).text;
+    assert.match(saved, /다른 기기에서 쓴 문단/);
+    assert.match(saved, /다른 곳에서 동시에 고친 경우/);
+  });
+
+  it("asks before replacing a body both sides changed, and keeps an autosave on 나중에", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", `${await page.inputValue("#ed-body")}\n\n이 기기에서 쓴 문단.`);
+    await page.waitForTimeout(1000); // autosave debounce
+    await page.click("#back-btn");
+    await page.locator(".post-open").first().click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    await page.click("#choice-later");
+    await page.locator("#choice-dialog:not([open])").waitFor({ state: "attached" });
+    assert.ok(await page.evaluate(() => localStorage.getItem("blog-admin:autosave:src/content/blog/eureka.mdx")), "나중에 keeps it");
+
+    repo.set(`${DIR}/eureka.mdx`, { text: `${KOREAN_POST}\n다른 기기에서 쓴 문단.\n`, sha: "sha-other" });
+    await page.click("#back-btn");
+    await page.locator(".post-open").first().click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "GitHub의 본문도 그사이 바뀌었습니다" }).waitFor();
+    page.__dialogs.length = 0;
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.ok(page.__dialogs.some((m) => m.includes("GitHub의 본문이 그사이 바뀌었습니다")), "the overwrite is confirmed");
   });
 
   it("blocks Markdown that MDX can't parse and points at the field", async () => {
@@ -497,6 +566,215 @@ describe("admin", () => {
     await page.click("#save-btn");
     await page.locator("#deploy-status", { hasText: "Actions 읽기 권한" }).waitFor();
     assert.equal(commits.length, 1, "the save itself still succeeded");
+  });
+
+  it("keeps text typed while a save is in flight as unsaved", async () => {
+    putDelay = 1500;
+    await openPost(page);
+    await page.fill("#ed-body", `${await page.inputValue("#ed-body")}\n\n저장 직전에 쓴 문단.`);
+    await page.click("#save-btn");
+    await page.locator("#editor-status", { hasText: "저장하는 중" }).waitFor();
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.keyboard.type(" 저장 중에 이어서 쓴 문장.");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.match(await page.locator("#editor-status").textContent(), /저장하는 동안 고친 내용은 아직 저장되지 않았습니다/);
+    assert.doesNotMatch(repo.get(`${DIR}/eureka.mdx`).text, /이어서 쓴 문장/);
+    assert.match(await page.title(), /^● /, "the tab title marks unsaved changes");
+    putDelay = 0;
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]:not(:has-text("아직 저장되지"))').waitFor();
+    assert.match(repo.get(`${DIR}/eureka.mdx`).text, /이어서 쓴 문장/);
+    assert.doesNotMatch(await page.title(), /^● /);
+  });
+
+  it("locks the editor from the first click of Save, even while the checker loads", async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route(/\/_astro\/content-check\.[^/]*\.js$/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    // A fresh page: the checker is fetched when the editor opens.
+    await page.reload();
+    await page.fill("#token-input", "test-token");
+    await page.click("#login-form button[type=submit]");
+    await page.locator(".post-open").first().waitFor();
+    await openPost(page);
+    await page.fill("#ed-desc", "점검 모듈을 받는 동안 저장을 누른 경우를 확인합니다.");
+    await page.click("#save-btn");
+    assert.equal(await page.locator("#save-btn").isDisabled(), true);
+    await page.click("#back-btn");
+    assert.match(await page.locator("#editor-status").textContent(), /저장이 끝날 때까지/);
+    release();
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 1);
+  });
+
+  it("explains a checker that failed to download instead of doing nothing", async () => {
+    await page.route(/\/_astro\/content-check\.[^/]*\.js$/, (route) => route.abort("internetdisconnected"));
+    await page.reload();
+    await page.fill("#token-input", "test-token");
+    await page.click("#login-form button[type=submit]");
+    await page.locator(".post-open").first().waitFor();
+    await openPost(page);
+    await page.fill("#ed-desc", "점검 모듈을 받지 못한 경우의 안내를 확인하는 설명입니다.");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "새로고침" }).waitFor();
+    assert.equal(pushes.length, 0);
+    assert.equal(await page.locator("#save-btn").isDisabled(), false);
+    assert.ok(await page.evaluate(() => localStorage.getItem("blog-admin:autosave:src/content/blog/eureka.mdx")), "autosaved at once");
+    problems.length = 0; // the aborted chunk is logged as an error by design
+  });
+
+  it("drops a slow post load once something else was opened", async () => {
+    repo.set(`${DIR}/second.mdx`, { text: KOREAN_POST.replace("'유레카' 순간의 진실", "두 번째 글의 제목입니다"), sha: "sha-second" });
+    await page.click("#refresh-btn");
+    await page.locator(".post-open").nth(1).waitFor();
+    await page.route("https://api.github.com/graphql", async (route) => {
+      const body = route.request().postData() ?? "";
+      if (body.includes("eureka.mdx") && body.includes("Blob")) await new Promise((r) => setTimeout(r, 1500));
+      await route.fallback();
+    });
+    await page.locator(".post-open", { hasText: "유레카" }).click();
+    await page.click("#new-btn");
+    await page.locator("#view-editor:not([hidden])").waitFor();
+    await page.fill("#ed-title", "새로 쓰기 시작한 글");
+    await page.waitForTimeout(2000);
+    assert.equal(await page.inputValue("#ed-title"), "새로 쓰기 시작한 글", "the late load did not replace the new post");
+    assert.equal(await page.locator("#editor-heading").textContent(), "새 글");
+  });
+
+  it("returns to the editor with the text intact after the token expires", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", `${await page.inputValue("#ed-body")}\n\n만료 직전에 쓴 문장.`);
+    await page.route("https://api.github.com/graphql", async (route) => {
+      if ((route.request().postData() ?? "").includes("qualifiedName")) {
+        await page.unroute("https://api.github.com/graphql");
+        return route.fulfill({ status: 401, json: { message: "Bad credentials" } });
+      }
+      await route.fallback();
+    });
+    await page.click("#save-btn");
+    await page.locator("#view-login:not([hidden])").waitFor();
+    assert.match(await page.locator("#login-status").textContent(), /편집하던 글로 돌아갑니다/);
+    await page.fill("#token-input", "test-token");
+    await page.click("#login-form button[type=submit]");
+    await page.locator("#view-editor:not([hidden])").waitFor();
+    assert.match(await page.inputValue("#ed-body"), /만료 직전에 쓴 문장/);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.match(repo.get(`${DIR}/eureka.mdx`).text, /만료 직전에 쓴 문장/);
+  });
+
+  it("adds several images as separate paragraphs and saves everything in one commit", async () => {
+    await openPost(page);
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.setInputFiles("#image-input", [
+      { name: "a.png", mimeType: "image/png", buffer: makePng(60, 30) },
+      { name: "b.png", mimeType: "image/png", buffer: makePng(70, 30) },
+      { name: "c.png", mimeType: "image/png", buffer: makePng(80, 30) },
+    ]);
+    await page.locator("#pending-images", { hasText: "3개" }).waitFor();
+    const body = await page.inputValue("#ed-body");
+    assert.equal(body.match(/^!\[\]\(\/blog\/images\/eureka\/[a-c]-[0-9a-f]{8}\.(?:webp|png)\)$/gm)?.length, 3, body.slice(-300));
+    // The caret waits in the first image's alt text.
+    await page.keyboard.type("첫 그림");
+    assert.match(await page.inputValue("#ed-body"), /!\[첫 그림\]\(\/blog\/images\/eureka\/a-/);
+    await page.fill("#ed-body", (await page.inputValue("#ed-body")).replace(/!\[\]/g, "![그림]"));
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]', { hasText: "저장했습니다" }).waitFor();
+    assert.equal(pushes.length, 1, "one commit, so one deploy");
+    assert.equal(pushes[0].paths.length, 4);
+  });
+
+  it("pastes text when the clipboard also holds a picture of it (spreadsheets)", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "");
+    await page.locator("#ed-body").evaluate((el) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "하중\t120\tkN");
+      data.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.locator("#pending-images").textContent(), "", "no image was queued");
+  });
+
+  it("refuses a cover image that isn't in the repository", async () => {
+    repo.delete("public/images/cover.png");
+    await openPost(page);
+    await page.fill("#ed-desc", "표지 이미지가 저장소에 없는 경우를 확인하는 설명입니다.");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "cover.png" }).waitFor();
+    assert.equal(pushes.length, 0);
+  });
+
+  it("renames a draft in one commit and dates it when it is published", async () => {
+    await openPost(page);
+    assert.equal(await page.locator("#slug-field").isVisible(), true, "a draft's address can still change");
+    await page.fill("#ed-slug", "eureka-moment");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.deepEqual(pushes.at(-1).paths, [`${DIR}/eureka-moment.mdx`, `${DIR}/eureka.mdx`]);
+    assert.ok(repo.has(`${DIR}/eureka-moment.mdx`) && !repo.has(`${DIR}/eureka.mdx`));
+
+    await page.uncheck("#ed-draft");
+    await page.check("#ed-verified");
+    assert.equal(await page.locator("#publish-now-wrap").isVisible(), true);
+    const long = ["## 하나", "가".repeat(400), "## 둘", "나".repeat(400), "## 셋", "다".repeat(200)].join("\n\n");
+    await page.fill("#ed-body", long);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]', { hasText: "배포가 끝나면" }).waitFor();
+    const published = repo.get(`${DIR}/eureka-moment.mdx`).text;
+    assert.doesNotMatch(published, /^pubDate: 2026-04-15T18:00:00\+09:00$/m, "not the day the draft was started");
+    const pub = new Date(published.match(/^pubDate: (.+)$/m)[1]);
+    assert.ok(Math.abs(Date.now() - pub.valueOf()) < 60_000);
+    assert.equal(await page.locator("#slug-field").isVisible(), false, "a published address is permanent");
+  });
+
+  it("deletes a post together with its own images", async () => {
+    repo.set("public/images/eureka/a-11111111.webp", { text: "", sha: "i1" });
+    repo.set("public/images/eureka/shared-22222222.webp", { text: "", sha: "i2" });
+    repo.set(`${DIR}/other.mdx`, { text: KOREAN_POST.replace("영화 속", "![공유](/blog/images/eureka/shared-22222222.webp)\n\n영화 속"), sha: "o1" });
+    await page.click("#refresh-btn");
+    await page.locator(".post-open").nth(1).waitFor();
+    await page.locator(".post-open").first().click();
+    await page.locator("#view-editor:not([hidden])").waitFor();
+    page.__promptAnswer = await page.inputValue("#ed-title");
+    await page.click("#delete-btn");
+    await page.locator("#list-status", { hasText: "삭제했습니다" }).waitFor();
+    assert.equal(pushes.length, 1);
+    assert.ok(!repo.has("public/images/eureka/a-11111111.webp"), "its own image is gone");
+    assert.ok(repo.has("public/images/eureka/shared-22222222.webp"), "an image another post uses stays");
+  });
+
+  it("never commits a JPEG's EXIF metadata (GPS)", async () => {
+    await openPost(page);
+    const jpeg = Buffer.from(
+      await page.evaluate(async () => {
+        const canvas = new OffscreenCanvas(320, 200);
+        const ctx = canvas.getContext("2d");
+        for (let i = 0; i < 2000; i++) {
+          ctx.fillStyle = `hsl(${i % 360} 70% ${30 + (i % 40)}%)`;
+          ctx.fillRect((i * 37) % 320, (i * 53) % 200, 6, 6);
+        }
+        const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.4 });
+        return [...new Uint8Array(await blob.arrayBuffer())];
+      }),
+    );
+    // Splice an APP1 "Exif" segment (with a GPS tag id) right after SOI.
+    const exifPayload = Buffer.concat([Buffer.from("Exif\0\0II*\0\x08\0\0\0\x01\0\x25\x88\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0", "latin1")]);
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1]), Buffer.from([0, exifPayload.length + 2]), exifPayload]);
+    const withExif = Buffer.concat([jpeg.subarray(0, 2), app1, jpeg.subarray(2)]);
+    assert.ok(withExif.includes(Buffer.from("Exif")));
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.setInputFiles("#image-input", { name: "photo.jpg", mimeType: "image/jpeg", buffer: withExif });
+    await page.locator("#pending-images", { hasText: "1개" }).waitFor();
+    await page.keyboard.type("사진");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]', { hasText: "저장했습니다" }).waitFor();
+    const image = commits.find((c) => c.path.startsWith("public/images/"));
+    assert.ok(image, "image committed");
+    assert.ok(!image.bytes.includes(Buffer.from("Exif")), "no EXIF in the committed file");
   });
 
   it("never puts the token in Web Storage, and removes tokens older versions stored", async () => {
