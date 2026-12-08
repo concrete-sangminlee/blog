@@ -16,9 +16,9 @@ export function getPostSocialImage(post: BlogPost): string {
   return post.data.image?.url ?? href(`/og/${post.id}.png`);
 }
 
-/** Thumbnail for post cards: the author's image, else the vector card. */
+/** Thumbnail for post cards: the author's image, else the card as a small WebP. */
 export function getPostThumbnail(post: BlogPost): string {
-  return post.data.image?.url ?? href(`/og/${post.id}.svg`);
+  return post.data.image?.url ?? href(`/og/${post.id}.webp`);
 }
 
 export function getPostSocialImageAlt(post: BlogPost): string {

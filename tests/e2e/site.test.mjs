@@ -142,11 +142,12 @@ describe("fixture build output", () => {
     assert.match(fortran, /style="--0:#/);
   });
 
-  it("uses the vector card as the list thumbnail", async () => {
-    assert.match(await read("posts/index.html"), /src="\/blog\/og\/attention-basics\.svg"/);
-    const svg = await read("og/attention-basics.svg");
-    assert.match(svg, /^<svg width="1200" height="630"/);
-    assert.doesNotMatch(svg, /<text/, "glyphs are outlined, so the SVG needs no fonts");
+  it("uses a small WebP of the card as the list thumbnail", async () => {
+    assert.match(await read("posts/index.html"), /src="\/blog\/og\/attention-basics\.webp"/);
+    const webp = await readFile(path.join(DIST, "og/attention-basics.webp"));
+    assert.equal(webp.subarray(8, 12).toString("ascii"), "WEBP");
+    assert.equal(webp.readUInt16LE(26) & 0x3fff, 512, "twice the widest card column");
+    assert.ok(webp.length < 16_000, `thumbnail is ${webp.length} bytes`);
   });
 });
 
