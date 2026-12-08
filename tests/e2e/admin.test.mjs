@@ -835,6 +835,14 @@ describe("admin", () => {
     await page.click('[data-format="h2"]');
     assert.equal(await page.inputValue("#ed-body"), "## **강조할** 단어");
     assert.equal(await page.locator("#tag-options option").count(), 2);
+    await page.fill("#ed-body", "");
+    await page.click('[data-format="math"]');
+    assert.equal(await page.inputValue("#ed-body"), "$$\nE = mc^2\n$$\n\n");
+    await page.keyboard.type("\\sigma = E\\varepsilon");
+    assert.match(await page.inputValue("#ed-body"), /^\$\$\n\\sigma = E\\varepsilon\n\$\$/, "the TeX placeholder is selected");
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.click('[data-format="table"]');
+    assert.match(await page.inputValue("#ed-body"), /\| 항목 \| 값 \(단위\) \|\n\| --- \| ---: \|/);
 
     page.__dialogs.length = 0;
     await page.click("#back-btn");

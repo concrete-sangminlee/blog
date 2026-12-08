@@ -1138,6 +1138,22 @@ document.querySelector(".format-tools")?.addEventListener("click", (event) => {
     case "list":
       prefixLines("- ");
       break;
+    case "math": {
+      // A display formula in its own paragraph; the TeX is selected.
+      const { selectionStart, selectionEnd, value } = ui.body;
+      const tex = value.slice(selectionStart, selectionEnd) || "E = mc^2";
+      const before = value.slice(0, selectionStart);
+      const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      insertText(ui.body, `${lead}$$\n${tex}\n$$\n\n`, lead.length + 3, lead.length + 3 + tex.length);
+      break;
+    }
+    case "table": {
+      const before = ui.body.value.slice(0, ui.body.selectionStart);
+      const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+      const table = "| 항목 | 값 (단위) |\n| --- | ---: |\n| 하중 | 10 |\n\n";
+      insertText(ui.body, `${lead}${table}`, lead.length + 2, lead.length + 4);
+      break;
+    }
     case "link": {
       const { selectionStart, selectionEnd, value } = ui.body;
       const text = value.slice(selectionStart, selectionEnd) || "링크 텍스트";

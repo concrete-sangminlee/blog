@@ -2,21 +2,90 @@
 import ListLayout from "@/layouts/ListLayout.astro";
 import EmptyState from "@/components/EmptyState.astro";
 import PostCard from "@/components/PostCard.astro";
+import SectionHeader from "@/components/SectionHeader.astro";
 import { getAllPosts } from "@/utils/posts";
+import { href } from "@/utils/paths";
+import { formatDateShort, SITE_TIME_ZONE, toSiteIso } from "@/lib/dates";
 
 const posts = await getAllPosts();
+
+// The newest posts as full cards; everything older as a compact archive,
+// one row per post under its year, so a long list stays light and easy to
+// scan (and keeps one page, the best for crawling).
+const CARDS = 10;
+const recent = posts.slice(0, CARDS);
+const older = posts.slice(CARDS);
+const yearOf = (date: Date) => new Intl.DateTimeFormat("ko-KR", { year: "numeric", timeZone: SITE_TIME_ZONE }).format(date);
+const byYear = new Map<string, typeof older>();
+for (const post of older) {
+  const year = yearOf(post.data.pubDate);
+  byYear.set(year, [...(byYear.get(year) ?? []), post]);
+}
 ---
 
 {/* An empty list is thin content: keep it out of search until the first
     post is published (the sitemap drops it too, see astro.config.ts). */}
 <ListLayout title="전체 글" description="구조공학과 인공지능에 관한 모든 글을 최신순으로 모았습니다." noIndex={posts.length === 0}>
   {posts.length > 0 ? (
-    <div class="space-y-1">
-      {posts.map((post, i) => (
-        <PostCard post={post} index={i} headingLevel={2} morph={i < 12} />
+    <>
+      <div class="space-y-1">
+        {recent.map((post, i) => (
+          <PostCard post={post} index={i} headingLevel={2} />
+        ))}
+      </div>
+      {[...byYear].map(([year, list]) => (
+        <section class="archive-year" aria-labelledby={`archive-${year}`}>
+          <SectionHeader headingId={`archive-${year}`} title={year} />
+          <ul class="archive-list">
+            {list.map((post) => (
+              <li>
+                <time datetime={toSiteIso(post.data.pubDate)}>{formatDateShort(post.data.pubDate).replace(/^\d+년\s*/, "")}</time>
+                <a href={href(`/${post.id}/`)} data-astro-prefetch="hover">{post.data.title}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
       ))}
-    </div>
+    </>
   ) : (
     <EmptyState />
   )}
 </ListLayout>
+
+<style>
+  .archive-year {
+    margin-top: 3rem;
+  }
+
+  .archive-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .archive-list li {
+    display: flex;
+    gap: 1.25rem;
+    align-items: baseline;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .archive-list time {
+    flex-shrink: 0;
+    min-width: 5.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+
+  .archive-list a {
+    color: var(--text-primary);
+    text-wrap: pretty;
+  }
+
+  .archive-list a:hover {
+    color: var(--accent);
+  }
+</style>
