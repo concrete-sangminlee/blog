@@ -20,7 +20,7 @@ Do not propose or reintroduce any of these:
   - `post-rules.ts`: frontmatter and line rules.
   - `content-check.ts`: checks that need the real Markdown/MDX parser.
   - `markdown/`: rehype and remark plugins.
-- `src/admin/` is the browser admin's script. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
+- `src/admin/` is the browser admin. `main.ts` wires the UI; `autosave.ts` (autosave storage and three-way merge), `preview.ts` (preview transform) and `lines.ts` are pure and unit-tested in `tests/unit/admin-logic.test.ts`. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
 - Audit messages are written in Korean, and each says what to do.
 
 ## Checks

@@ -15,6 +15,9 @@ import { getReadingMinutes } from "@/lib/reading-time";
 import { bytesToBase64 } from "@/lib/encoding";
 import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddition, type RemoteFile } from "./github";
 import { formatBytes, ImageRejected, prepareImage, type PreparedImage } from "./images";
+import { clearAutosave, mergeAutosave, readAutosave, storeAutosave, type Autosave } from "./autosave";
+import { bodyLine } from "./lines";
+import { PREVIEW_STYLE, previewSource } from "./preview";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
 /*
@@ -47,7 +50,6 @@ if (controlledByAnotherPage()) {
 }
 
 const TOKEN_KEY = "blog-admin:token";
-const AUTOSAVE_PREFIX = "blog-admin:autosave:";
 const SITE_BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 /* ── DOM ─────────────────────────────────────────────────────────────── */
@@ -442,29 +444,6 @@ let editor: EditorState | null = null;
 /** Bumped by every open/close, so a slow load can't replace a newer view. */
 let openTicket = 0;
 
-interface Autosave {
-  text: string;
-  at: number;
-  /** Blob SHA and text the edit started from (absent for a new post). */
-  baseSha?: string | null;
-  baseText?: string;
-  slug?: string;
-  slugTouched?: boolean;
-}
-
-function autosaveKey(path: string | null) {
-  return AUTOSAVE_PREFIX + (path ?? "new");
-}
-
-function readAutosave(path: string | null): Autosave | null {
-  try {
-    const raw = localStorage.getItem(autosaveKey(path));
-    return raw ? (JSON.parse(raw) as Autosave) : null;
-  } catch {
-    return null;
-  }
-}
-
 function writeAutosave(path: string | null, text: string) {
   if (!editor) return;
   const record: Autosave = {
@@ -475,19 +454,7 @@ function writeAutosave(path: string | null, text: string) {
     slug: ui.slug.value.trim(),
     slugTouched: editor.slugTouched,
   };
-  try {
-    localStorage.setItem(autosaveKey(path), JSON.stringify(record));
-  } catch {
-    /* quota or privacy mode: autosave is best effort */
-  }
-}
-
-function clearAutosave(path: string | null) {
-  try {
-    localStorage.removeItem(autosaveKey(path));
-  } catch {
-    /* ignore */
-  }
+  storeAutosave(path, record);
 }
 
 function toLocalInput(value: string): string {
@@ -669,35 +636,6 @@ function choose(message: string): Promise<"restore" | "later" | "discard" | ""> 
       { once: true },
     );
   });
-}
-
-/**
- * Combine an autosave made on top of `base` with the file as it is now on
- * GitHub (`remote`), when GitHub changed in between: for each frontmatter
- * key and for the body, the local value wins only where the author
- * actually changed it. If both sides changed the body, the local body is
- * kept and `bodyConflict` reports it.
- */
-function mergeAutosave(base: string, local: string, remote: string) {
-  const b = parsePost(base);
-  const l = parsePost(local);
-  const r = parsePost(remote);
-  const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
-  const data: FrontmatterData = { ...r.data };
-  for (const key of new Set([...Object.keys(l.data), ...Object.keys(b.data)])) {
-    if (!same(l.data[key], b.data[key])) {
-      if (l.data[key] === undefined) delete data[key];
-      else data[key] = l.data[key];
-    }
-  }
-  const bodyChangedHere = l.body !== b.body;
-  const bodyChangedThere = r.body !== b.body;
-  return {
-    data,
-    body: bodyChangedHere ? l.body : r.body,
-    bodyConflict: bodyChangedHere && bodyChangedThere && l.body !== r.body,
-    remoteBody: r.body,
-  };
 }
 
 async function openEditor(path: string | null) {
@@ -965,19 +903,6 @@ const FIELD_LABELS: Record<string, string> = {
   frontmatter: "속성",
 };
 
-/**
- * File line -> line in the body textarea. The composed file is the
- * frontmatter, one blank line, then the body without its leading blank
- * lines (serializePost).
- */
-function bodyLine(fileLine: number, text: string): number {
-  const close = text.indexOf("\n---\n", 3);
-  if (close < 0) return fileLine;
-  const frontmatterLines = text.slice(0, close + 5).split("\n").length - 1;
-  const leading = (/^\s*\n/.exec(ui.body.value)?.[0].match(/\n/g) ?? []).length;
-  return Math.max(1, fileLine - frontmatterLines - 1 + leading);
-}
-
 /** Select a body line and scroll it into view. */
 function jumpToBodyLine(line: number) {
   const lines = ui.body.value.split("\n");
@@ -994,7 +919,7 @@ function jumpToBodyLine(line: number) {
 function revealFinding(finding: Finding) {
   const field = fieldFor(finding);
   if (field === ui.imageUrl) ui.imageGroup.open = true;
-  if (field === ui.body && finding.line > 0) jumpToBodyLine(bodyLine(finding.line, composePost().text));
+  if (field === ui.body && finding.line > 0) jumpToBodyLine(bodyLine(finding.line, composePost().text, ui.body.value));
   else field.focus();
 }
 
@@ -1013,7 +938,7 @@ function renderAudit(findings: Finding[]) {
     ...findings.map((f) => {
       const field = fieldFor(f);
       const where =
-        field !== ui.body ? (FIELD_LABELS[f.rule] ?? null) : f.line > 0 ? `본문 ${bodyLine(f.line, text)}행` : null;
+        field !== ui.body ? (FIELD_LABELS[f.rule] ?? null) : f.line > 0 ? `본문 ${bodyLine(f.line, text, ui.body.value)}행` : null;
       // Each finding is a button that goes to the field or line it is about.
       const button = el("button", { type: "button", className: "finding" }, where ? el("span", { className: "line" }, where) : null, f.message);
       button.addEventListener("click", () => revealFinding(f));
@@ -1514,77 +1439,6 @@ window.addEventListener("beforeunload", (event) => {
   if (isDirty()) event.preventDefault();
 });
 
-/* Preview: rendered in a sandboxed iframe (no scripts, opaque origin). */
-
-const PREVIEW_STYLE = `
-  body{margin:0;padding:2rem 1.5rem;background:#08080a;color:#e4e0d9;font:17px/1.85 "Pretendard Variable",system-ui,sans-serif;word-break:keep-all}
-  main{max-width:720px;margin:0 auto}
-  h1,h2,h3,h4{font-family:Georgia,serif;line-height:1.3;margin:2.2rem 0 1rem}
-  h2{border-bottom:1px solid #1a1a1e;padding-bottom:.5rem}
-  a{color:#e8a849}strong{color:#e8a849}
-  code{font-family:ui-monospace,monospace;font-size:.85em;background:#111114;border:1px solid #1a1a1e;border-radius:.3rem;padding:.15em .4em}
-  pre{background:#111114;border:1px solid #1a1a1e;border-radius:.5rem;padding:1rem;overflow:auto}pre code{border:0;padding:0}
-  blockquote{margin:2rem 0;padding:.8rem 1.4rem;border-left:2px solid #e8a849;background:rgba(232,168,73,.07);color:#9b968f}
-  table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #1a1a1e;padding:.6rem .8rem}th:not([align]),td:not([align]){text-align:left}
-  img{max-width:100%;height:auto;border-radius:.6rem;background:#f4f2ee}iframe,video{display:block;max-width:100%;border:0}hr{border:0;height:1px;background:#1a1a1e;margin:3rem 0}
-  .lede{color:#9b968f}figure{margin:2rem 0}figcaption{text-align:center;font-size:.85rem;color:#85807a}
-  .math-display{overflow-x:auto;margin:1.5rem 0}
-  .callout{margin:2rem 0;padding:1rem 1.25rem;border-left:3px solid #e8a849;border-radius:.5rem;background:rgba(232,168,73,.06)}
-  .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}
-  .fn-ref a{font-size:.75em;text-decoration:none}.footnotes{margin-top:3rem;padding-top:1rem;border-top:1px solid #1a1a1e;font-size:.9rem;color:#9b968f}.footnotes h2{font-size:.75rem;border:0;margin-top:0}`;
-
-/**
- * Approximate the build for the preview: MDX imports dropped, <Callout> and
- * <Figure> rewritten, footnotes collected. Code blocks are left exactly as
- * written (an "import numpy" line inside a fence is code, not MDX).
- */
-function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
-  const attr = (attrs: string, name: string) => attrs.match(new RegExp(`${name}=["']([^"']*)["']`))?.[1] ?? "";
-  const escapeAttr = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
-  const definitions = new Map<string, string>();
-  const order: string[] = [];
-  let fence: string | null = null;
-  const out: string[] = [];
-  for (const line of markdown.split("\n")) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
-      out.push(line);
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      out.push(line);
-      continue;
-    }
-    if (/^(?:import|export)\s/.test(line)) continue;
-    const definition = /^\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
-    if (definition?.[1]) {
-      definitions.set(definition[1], definition[2] ?? "");
-      continue;
-    }
-    out.push(
-      line
-        .replace(/<Callout\b([^>]*)>/g, (_, attrs: string) => {
-          const type = attr(attrs, "type") || "note";
-          const title = attr(attrs, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
-          return `<div class="callout callout-${escapeAttr(type)}"><strong>${escapeAttr(title)}</strong>\n\n`;
-        })
-        .replace(/<\/Callout>/g, "\n\n</div>")
-        .replace(/<Figure\b([^>]*?)\/>/g, (_, attrs: string) =>
-          `<figure><img src="${escapeAttr(attr(attrs, "src"))}" alt="${escapeAttr(attr(attrs, "alt"))}"><figcaption>${escapeAttr(attr(attrs, "caption"))}</figcaption></figure>`,
-        )
-        // Footnote references become numbered superscripts, as on the site.
-        .replace(/\[\^([^\]\s]+)\](?!:)/g, (_match, label: string) => {
-          if (!order.includes(label)) order.push(label);
-          const n = order.indexOf(label) + 1;
-          return `<sup class="fn-ref"><a href="#fn-${n}">${n}</a></sup>`;
-        }),
-    );
-  }
-  const footnotes = order.filter((label) => definitions.has(label)).map((label) => ({ label, text: definitions.get(label) ?? "" }));
-  return { markdown: out.join("\n"), footnotes };
-}
 
 async function openPreview() {
   let modules;
