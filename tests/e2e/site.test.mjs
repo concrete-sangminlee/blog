@@ -544,6 +544,23 @@ describe("fixture site in a browser", () => {
     await lazy.context().close();
   });
 
+  it("opens a figure wider than the column at full size, and closes it", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    const figure = page.locator(".prose figure img");
+    await figure.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelector(".prose figure img")?.complete);
+    await figure.hover();
+    assert.equal(await figure.evaluate((img) => img.classList.contains("zoomable")), true);
+    await figure.click();
+    const dialog = page.locator("#image-zoom[open]");
+    await dialog.waitFor();
+    assert.equal(await dialog.locator("img").evaluate((img) => img.naturalWidth), 1200);
+    assert.match(await dialog.locator(".image-zoom-caption").textContent(), /그림 1/);
+    await page.keyboard.press("Escape");
+    await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
+    await page.context().close();
+  });
+
   it("navigates between posts with the client router and keeps scripts alive", async () => {
     const { page, problems } = await open("/blog/posts/");
     await page.locator('a[href="/blog/attention-basics/"]').first().click();
