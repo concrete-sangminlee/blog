@@ -7,8 +7,8 @@ export const GET: APIRoute = async () => {
     eyebrow: "Personal Blog",
     title: SITE.title,
     description: SITE.description,
-    tags: ["AI", "연구", "대학원"],
-    footer: "concrete-sangminlee.github.io/blog",
+    tags: ["구조공학", "AI", "연구"],
+    footer: `${new URL(SITE.origin).host}${SITE.base}`,
   });
   return new Response(new Uint8Array(png), {
     headers: { "Content-Type": "image/png" },
