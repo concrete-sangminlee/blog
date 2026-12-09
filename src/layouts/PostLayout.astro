@@ -256,10 +256,9 @@ const readingMinutes = getReadingMinutes(body);
   function zoomable(img: HTMLImageElement): boolean {
     return !img.closest("a") && img.complete && img.naturalWidth > img.clientWidth * 1.15;
   }
-  document.addEventListener("click", (event) => {
-    const img = (event.target as Element | null)?.closest<HTMLImageElement>(".prose img");
+  function openZoom(img: HTMLImageElement) {
     const dialog = document.getElementById("image-zoom") as HTMLDialogElement | null;
-    if (!img || !dialog || !zoomable(img)) return;
+    if (!dialog) return;
     const big = dialog.querySelector("img");
     const caption = dialog.querySelector(".image-zoom-caption");
     if (!big || !caption) return;
@@ -267,20 +266,48 @@ const readingMinutes = getReadingMinutes(body);
     big.alt = img.alt;
     caption.textContent = img.closest("figure")?.querySelector("figcaption")?.textContent?.trim() || img.alt;
     dialog.showModal();
-  });
+  }
   document.addEventListener("click", (event) => {
-    const dialog = event.target as Element | null;
-    if (dialog instanceof HTMLDialogElement && dialog.id === "image-zoom") dialog.close();
+    const target = event.target as Element | null;
+    // Any click inside the open zoom (image, caption, backdrop) closes it.
+    const open = target?.closest<HTMLDialogElement>("#image-zoom");
+    if (open) {
+      open.close();
+      return;
+    }
+    const img = target?.closest<HTMLImageElement>(".prose img");
+    if (img && zoomable(img)) openZoom(img);
   });
-  // Show the zoom cursor only where clicking does something.
-  document.addEventListener(
-    "pointerover",
-    (event) => {
-      const img = (event.target as Element | null)?.closest<HTMLImageElement>(".prose img");
-      if (img) img.classList.toggle("zoomable", zoomable(img));
-    },
-    { passive: true },
-  );
+  // Mark zoomable figures: zoom cursor, and reachable from the keyboard
+  // (Tab to the figure, Enter or Space opens it).
+  function markZoomable() {
+    document.querySelectorAll<HTMLImageElement>(".prose img").forEach((img) => {
+      const mark = () => {
+        const on = zoomable(img);
+        img.classList.toggle("zoomable", on);
+        if (on) {
+          img.tabIndex = 0;
+          img.setAttribute("role", "button");
+          img.setAttribute("aria-label", `그림 크게 보기: ${img.alt}`);
+        } else if (img.getAttribute("role") === "button") {
+          img.removeAttribute("tabindex");
+          img.removeAttribute("role");
+          img.removeAttribute("aria-label");
+        }
+      };
+      if (img.complete) mark();
+      else img.addEventListener("load", mark, { once: true });
+    });
+  }
+  document.addEventListener("astro:page-load", markZoomable);
+  window.addEventListener("resize", () => window.requestAnimationFrame(markZoomable), { passive: true });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const img = (event.target as Element | null)?.closest<HTMLImageElement>(".prose img.zoomable");
+    if (!img) return;
+    event.preventDefault();
+    openZoom(img);
+  });
 
   document.addEventListener("click", (event) => {
     const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>(".prose .heading-anchor");

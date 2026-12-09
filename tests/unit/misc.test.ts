@@ -71,3 +71,19 @@ describe("getReadingMinutes", () => {
     assert.equal(getReadingMinutes(`<Callout type="note">\n${prose}\n</Callout>`), 4);
   });
 });
+
+describe("groupByYear", async () => {
+  const { groupByYear } = await import("../../src/lib/archive.ts");
+  it("groups by the year in Korea time, keeping order", () => {
+    const dates = ["2026-03-01T09:00:00+09:00", "2026-01-01T05:00:00+09:00", "2025-12-31T23:30:00+09:00", "2025-06-01T09:00:00+09:00"];
+    const groups = groupByYear(dates, (d) => new Date(d));
+    assert.deepEqual(
+      groups.map(([year, items]) => [year, items.length]),
+      [
+        ["2026년", 2],
+        ["2025년", 2],
+      ],
+      "05:00 KST on 1 January is the new year even though UTC still says 31 December",
+    );
+  });
+});

@@ -18,9 +18,10 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import { SITE as SITE_CONFIG } from "../src/data/site.config.ts";
 
-const SITE = "https://concrete-sangminlee.github.io";
-const BASE = "/blog/";
+const SITE = SITE_CONFIG.origin;
+const BASE = `${SITE_CONFIG.base}/`;
 const distDir = path.resolve(process.argv[2] ?? "dist");
 
 // Gzipped bytes. Generous on purpose: they catch a stray dependency or an

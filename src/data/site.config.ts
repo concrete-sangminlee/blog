@@ -7,6 +7,8 @@ export const SITE = {
   // `base: "/blog/"` because Astro's router expects trailing slashes there.
   base: "/blog",
   lang: "ko-KR",
+  /** Origin the site is served from (astro.config.ts `site`, scripts/check-dist.mjs). */
+  origin: "https://concrete-sangminlee.github.io",
 } as const;
 
 export const NAV_ITEMS = [

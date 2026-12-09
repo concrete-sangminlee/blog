@@ -16,6 +16,7 @@ import rehypeImageSize from "./src/lib/markdown/rehype-image-size.ts";
 import { localImageSize } from "./src/utils/local-image-size.ts";
 import { codeBlockLabels } from "./src/lib/markdown/ec-code-labels.ts";
 import { postLastModified } from "./src/lib/sitemap.ts";
+import { SITE as SITE_CONFIG } from "./src/data/site.config.ts";
 
 // Expressive Code ships English and German UI text only.
 pluginFramesTexts.addLocale("ko", {
@@ -24,8 +25,9 @@ pluginFramesTexts.addLocale("ko", {
   copyButtonCopied: "복사했습니다",
 });
 
-const SITE = "https://concrete-sangminlee.github.io";
-const BASE = "/blog/";
+// One source of truth for the address: src/data/site.config.ts.
+const SITE = SITE_CONFIG.origin;
+const BASE = `${SITE_CONFIG.base}/`;
 const postDates = postLastModified(process.env["BLOG_CONTENT_DIR"] ?? "./src/content/blog", BASE);
 const newestPost = [...postDates.values()].sort((a, b) => b.valueOf() - a.valueOf())[0];
 

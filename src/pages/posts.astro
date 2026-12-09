@@ -5,7 +5,8 @@ import PostCard from "@/components/PostCard.astro";
 import SectionHeader from "@/components/SectionHeader.astro";
 import { getAllPosts } from "@/utils/posts";
 import { href } from "@/utils/paths";
-import { formatDateShort, SITE_TIME_ZONE, toSiteIso } from "@/lib/dates";
+import { formatDateShort, toSiteIso } from "@/lib/dates";
+import { groupByYear } from "@/lib/archive";
 
 const posts = await getAllPosts();
 
@@ -15,12 +16,7 @@ const posts = await getAllPosts();
 const CARDS = 10;
 const recent = posts.slice(0, CARDS);
 const older = posts.slice(CARDS);
-const yearOf = (date: Date) => new Intl.DateTimeFormat("ko-KR", { year: "numeric", timeZone: SITE_TIME_ZONE }).format(date);
-const byYear = new Map<string, typeof older>();
-for (const post of older) {
-  const year = yearOf(post.data.pubDate);
-  byYear.set(year, [...(byYear.get(year) ?? []), post]);
-}
+const byYear = groupByYear(older, (post) => post.data.pubDate);
 ---
 
 {/* An empty list is thin content: keep it out of search until the first
@@ -33,7 +29,7 @@ for (const post of older) {
           <PostCard post={post} index={i} headingLevel={2} />
         ))}
       </div>
-      {[...byYear].map(([year, list]) => (
+      {byYear.map(([year, list]) => (
         <section class="archive-year" aria-labelledby={`archive-${year}`}>
           <SectionHeader headingId={`archive-${year}`} title={year} />
           <ul class="archive-list">
