@@ -502,6 +502,11 @@
   cursor: zoom-in;
 }
 
+.prose img.zoomable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .image-zoom {
   max-width: 96vw;
   max-height: 94vh;
@@ -536,10 +541,12 @@
 }
 
 .image-zoom-close {
-  position: sticky;
-  top: 0.5rem;
-  float: right;
-  margin: 0.5rem;
+  /* Fixed to the window, so it stays reachable however far a wide figure
+     is scrolled (phones have no Escape key). */
+  position: fixed;
+  top: max(0.75rem, env(safe-area-inset-top));
+  right: max(0.75rem, env(safe-area-inset-right));
+  z-index: 1;
   width: 2.25rem;
   height: 2.25rem;
   font-size: 1.25rem;

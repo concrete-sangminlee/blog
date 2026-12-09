@@ -556,9 +556,31 @@ describe("fixture site in a browser", () => {
     await dialog.waitFor();
     assert.equal(await dialog.locator("img").evaluate((img) => img.naturalWidth), 1200);
     assert.match(await dialog.locator(".image-zoom-caption").textContent(), /그림 1/);
+    // A click on the zoomed picture closes it, as its cursor promises.
+    await dialog.locator("img").click();
+    await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
+
+    // Keyboard: the figure is focusable and Enter opens it; Escape closes.
+    assert.equal(await figure.getAttribute("role"), "button");
+    await figure.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#image-zoom[open]").waitFor();
     await page.keyboard.press("Escape");
     await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
     await page.context().close();
+
+    // On a phone the figure scrolls sideways; the close button stays in view.
+    const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const small = phone.locator(".prose figure img");
+    await small.scrollIntoViewIfNeeded();
+    await phone.waitForFunction(() => document.querySelector(".prose figure img")?.complete);
+    await small.focus();
+    await phone.keyboard.press("Enter");
+    await phone.locator("#image-zoom[open]").waitFor();
+    await phone.evaluate(() => (document.getElementById("image-zoom").scrollLeft = 10_000));
+    const close = await phone.locator(".image-zoom-close").boundingBox();
+    assert.ok(close.x >= 0 && close.x + close.width <= 390, `close button at x=${close.x}`);
+    await phone.context().close();
   });
 
   it("navigates between posts with the client router and keeps scripts alive", async () => {
