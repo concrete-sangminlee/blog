@@ -583,6 +583,36 @@ describe("fixture site in a browser", () => {
     await phone.context().close();
   });
 
+  it("offers a citation to copy and the post's revision history", async () => {
+    const { page, problems } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.origin });
+    const cite = page.locator(".post-cite");
+    await cite.locator("summary").click();
+    assert.match(await cite.locator("#cite-bibtex").textContent(), /^@misc\{lee2026structuralanalysisnotes,/);
+    assert.match(await cite.locator("#cite-plain").textContent(), /^이상민 \(2026\)\. 단순보 처짐 계산을 코드로 검증하기\. Sang Min Lee’s Blog\. https:\/\/concrete-sangminlee\.github\.io\/blog\/structural-analysis-notes\/$/);
+    await cite.locator('[data-copy-target="cite-bibtex"]').click();
+    await page.locator("#copy-toast.show").waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /howpublished = \{\\url\{/);
+    assert.match(
+      await cite.locator(".cite-history a").getAttribute("href"),
+      /^https:\/\/github\.com\/concrete-sangminlee\/blog\/commits\/main\/.*structural-analysis-notes\.mdx$/,
+    );
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("shows a back-to-top button on long posts that returns to the title", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 700 }, isMobile: true });
+    const button = page.locator("#to-top");
+    assert.equal(await button.isVisible(), false);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await button.waitFor({ state: "visible" });
+    await button.click();
+    await page.waitForFunction(() => window.scrollY < 10);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "post-article-title");
+    await page.context().close();
+  });
+
   it("navigates between posts with the client router and keeps scripts alive", async () => {
     const { page, problems } = await open("/blog/posts/");
     await page.locator('a[href="/blog/attention-basics/"]').first().click();

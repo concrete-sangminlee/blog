@@ -1,0 +1,157 @@
+---
+/**
+ * End-of-post tools for readers who use the post in their own work: a
+ * citation to copy (BibTeX or a plain reference) and the post's revision
+ * history on GitHub.
+ */
+import { AUTHOR, REPO, SITE } from "@/data/site.config";
+import { bibtex, plainCitation } from "@/lib/citation";
+import { SITE_TIME_ZONE } from "@/lib/dates";
+
+interface Props {
+  id: string;
+  title: string;
+  url: string;
+  published: Date;
+  updated?: Date | undefined;
+  filePath?: string | undefined;
+}
+
+const { id, title, url, published, updated, filePath } = Astro.props;
+const input = {
+  id,
+  title,
+  url,
+  published,
+  updated,
+  author: { family: "Lee", given: "Sang Min", korean: AUTHOR.alternateName },
+  siteName: SITE.title,
+  timeZone: SITE_TIME_ZONE,
+};
+const entry = bibtex(input);
+const plain = plainCitation(input);
+const history = filePath ? `https://github.com/${REPO.owner}/${REPO.name}/commits/${REPO.branch}/${filePath}` : null;
+---
+
+<section class="post-cite mt-16" aria-labelledby="cite-heading">
+  <details>
+    <summary><h2 id="cite-heading" class="cite-title">이 글 인용하기</h2></summary>
+    <div class="cite-block">
+      <div class="cite-row">
+        <p class="cite-label">참고문헌</p>
+        <button type="button" class="cite-copy" data-copy-target="cite-plain">복사</button>
+      </div>
+      <p id="cite-plain" class="cite-plain">{plain}</p>
+      <div class="cite-row">
+        <p class="cite-label" lang="en">BibTeX</p>
+        <button type="button" class="cite-copy" data-copy-target="cite-bibtex">복사</button>
+      </div>
+      <pre id="cite-bibtex" class="cite-bibtex" tabindex="0" aria-label="BibTeX 항목"><code>{entry}</code></pre>
+    </div>
+  </details>
+  {history && (
+    <p class="cite-history">
+      <a href={history} rel="noopener noreferrer">이 글의 수정 이력 보기 (GitHub)</a>
+    </p>
+  )}
+</section>
+
+<style>
+  .post-cite details {
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--bg-surface);
+  }
+
+  .post-cite summary {
+    padding: 0.8rem 1rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .post-cite summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .post-cite summary::after {
+    content: "＋";
+    float: right;
+    color: var(--text-muted);
+  }
+
+  .post-cite details[open] summary::after {
+    content: "－";
+  }
+
+  .cite-title {
+    display: inline;
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .cite-block {
+    padding: 0 1rem 1rem;
+  }
+
+  .cite-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 0.75rem;
+  }
+
+  .cite-label {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .cite-copy {
+    padding: 0.2rem 0.7rem;
+    font-size: 0.8rem;
+    color: var(--accent);
+    background: transparent;
+    border: 1px solid var(--border-hover);
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+
+  .cite-plain {
+    margin: 0.4rem 0 0;
+    font-size: 0.9rem;
+    line-height: 1.7;
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+
+  .cite-bibtex {
+    margin: 0.4rem 0 0;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.6;
+    color: var(--text-primary);
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+  }
+
+  .cite-history {
+    margin: 0.75rem 0 0;
+    font-size: 0.85rem;
+  }
+
+  .cite-history a {
+    color: var(--text-secondary);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .cite-history a:hover {
+    color: var(--accent);
+  }
+</style>

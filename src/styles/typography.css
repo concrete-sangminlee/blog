@@ -557,3 +557,40 @@
   border-radius: 999px;
   cursor: pointer;
 }
+
+/* Back to top (PostLayout) */
+.to-top {
+  position: fixed;
+  right: max(1.25rem, env(safe-area-inset-right));
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  color: var(--text-secondary);
+  background: var(--bg-surface-hover);
+  border: 1px solid var(--border-hover);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+.to-top[hidden] {
+  display: none;
+}
+
+.to-top:hover {
+  color: var(--accent);
+}
+
+#post-article-title:focus {
+  outline: none;
+}
+
+@media print {
+  .to-top,
+  .post-cite {
+    display: none !important;
+  }
+}
