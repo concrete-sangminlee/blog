@@ -20,6 +20,8 @@ Do not propose or reintroduce any of these:
   - `post-rules.ts`: frontmatter and line rules.
   - `content-check.ts`: checks that need the real Markdown/MDX parser.
   - `markdown/`: rehype and remark plugins.
+  - `citation.ts` (BibTeX and plain citations for `PostCite`) and `archive.ts` (year grouping for `/posts/`), both in `SITE_TIME_ZONE`.
+- `src/data/site.config.ts` is the single source for the site origin, base path, author and repository. `astro.config.ts` and `scripts/check-dist.mjs` read it; do not hardcode the URL elsewhere.
 - `src/admin/` is the browser admin. `main.ts` wires the UI; `autosave.ts` (autosave storage and three-way merge), `preview.ts` (preview transform) and `lines.ts` are pure and unit-tested in `tests/unit/admin-logic.test.ts`. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
 - Audit messages are written in Korean, and each says what to do.
 

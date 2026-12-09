@@ -1,5 +1,7 @@
 # Sang Min Lee’s Blog
 
+[![CI](https://github.com/concrete-sangminlee/blog/actions/workflows/ci.yml/badge.svg)](https://github.com/concrete-sangminlee/blog/actions/workflows/ci.yml) [![Deploy](https://github.com/concrete-sangminlee/blog/actions/workflows/deploy.yml/badge.svg)](https://github.com/concrete-sangminlee/blog/actions/workflows/deploy.yml)
+
 구조공학과 인공지능의 교차점에서 기록을 남기는 개인 블로그.
 
 **https://concrete-sangminlee.github.io/blog/**
