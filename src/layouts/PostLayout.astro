@@ -6,6 +6,7 @@ import PostComments from "@/components/PostComments.astro";
 import ReadingTime from "@/components/ReadingTime.astro";
 import TableOfContents from "@/components/TableOfContents.astro";
 import RelatedPosts from "@/components/RelatedPosts.astro";
+import PostCite from "@/components/PostCite.astro";
 import Callout from "@/components/mdx/Callout.astro";
 import Figure from "@/components/mdx/Figure.astro";
 import { getAllPosts, relatedPosts, type BlogPost } from "@/utils/posts";
@@ -119,6 +120,16 @@ const readingMinutes = getReadingMinutes(body);
           <Content components={{ Callout, Figure }} />
         </div>
 
+        {!draft && (
+          <PostCite
+            id={post.id}
+            title={title}
+            url={new URL(Astro.url.pathname, Astro.site).toString()}
+            published={pubDate}
+            updated={updatedDate}
+            filePath={post.filePath}
+          />
+        )}
         <RelatedPosts posts={related} />
         <PostNav prev={prevPost} next={nextPost} />
         {!draft && (
@@ -131,6 +142,13 @@ const readingMinutes = getReadingMinutes(body);
       </div>
     </div>
   </article>
+
+  {/* Shown once the reader is two screens into the post (script below). */}
+  <button type="button" id="to-top" class="to-top" aria-label="맨 위로" hidden>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </svg>
+  </button>
 
   {/* Opened by clicking a figure larger than the column (script below). */}
   <dialog id="image-zoom" class="image-zoom" aria-label="크게 본 그림">
@@ -307,6 +325,44 @@ const readingMinutes = getReadingMinutes(body);
     if (!img) return;
     event.preventDefault();
     openZoom(img);
+  });
+
+  // Back to the top of a long post; the title gets focus so keyboard and
+  // screen-reader users land where sighted readers do.
+  let topFrame = 0;
+  function updateToTop() {
+    topFrame = 0;
+    const button = document.getElementById("to-top");
+    if (button) button.hidden = window.scrollY < window.innerHeight * 2;
+  }
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (!topFrame) topFrame = requestAnimationFrame(updateToTop);
+    },
+    { passive: true },
+  );
+  document.addEventListener("astro:page-load", updateToTop);
+  document.addEventListener("click", (event) => {
+    if (!(event.target as Element | null)?.closest("#to-top")) return;
+    const title = document.getElementById("post-article-title");
+    window.scrollTo({ top: 0 });
+    if (title) {
+      title.setAttribute("tabindex", "-1");
+      title.focus({ preventScroll: true });
+      title.addEventListener("blur", () => title.removeAttribute("tabindex"), { once: true });
+    }
+  });
+
+  // "이 글 인용하기": copy the reference or the BibTeX entry.
+  document.addEventListener("click", (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>(".cite-copy");
+    const source = button && document.getElementById(button.dataset["copyTarget"] ?? "");
+    if (!button || !source) return;
+    navigator.clipboard?.writeText(source.textContent?.trim() ?? "").then(
+      () => toast("인용 정보를 복사했습니다"),
+      () => toast("복사하지 못했습니다. 직접 선택해 복사해 주세요"),
+    );
   });
 
   document.addEventListener("click", (event) => {
