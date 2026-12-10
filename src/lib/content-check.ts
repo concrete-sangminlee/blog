@@ -5,6 +5,7 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { visit } from "unist-util-visit";
+import { equationId, figureId, plainTag, TEX_TAG } from "./anchors.ts";
 import type { Finding } from "./post-rules.ts";
 
 /**
@@ -20,6 +21,8 @@ import type { Finding } from "./post-rules.ts";
  *   image whose path has spaces, a footnote without a definition).
  * - Bare URLs that swallow the Korean particle after them.
  * - Setext (underlined) h1 headings, and reference links outside the base.
+ * - Equation (`\tag{…}`) and figure ("그림 N") numbers used twice, and
+ *   `#eq-…`/`#fig-…` links to numbers the post doesn't have.
  * - Active HTML: <script>, on…= handlers, javascript: URLs, and frames of
  *   this site. Posts share an origin with the admin, where the write
  *   token is typed, so script in a post is script next to the token.
@@ -81,6 +84,7 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
   }
 
   const lines = body.split("\n");
+  const numbered = new Numbered(add);
 
   visit(tree as never, (node: Node) => {
     switch (node.type) {
@@ -100,6 +104,11 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
       case "mdxJsxFlowElement":
       case "mdxJsxTextElement":
         checkJsx(node, add);
+        if (typeof attribute(node, "id").value === "string") numbered.declare(String(attribute(node, "id").value));
+        if (node.name === "Figure") {
+          const caption = attribute(node, "caption").value;
+          if (typeof caption === "string") numbered.figure(caption, node);
+        }
         break;
       case "math":
       case "inlineMath":
@@ -109,12 +118,14 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
           const reason = error instanceof Error ? error.message.replace(/^KaTeX parse error: /, "") : String(error);
           add("error", node, "tex", `KaTeX가 이 수식을 그리지 못합니다: ${reason}`);
         }
+        if (node.type === "math") numbered.equation(node.value ?? "", node);
         break;
       case "text":
         checkLiteralMarkup(node, body, add);
         break;
       case "link":
         checkBareUrl(node, add);
+        numbered.link(node);
         if (/^\s*(?:javascript|vbscript|data):/i.test(node.url ?? "")) {
           add("error", node, "active-html", `${node.url?.split(":")[0]}: 주소로 가는 링크는 쓸 수 없습니다(글에서 스크립트가 실행됨)`);
         }
@@ -138,10 +149,12 @@ export async function checkContent(body: string, options: ContentCheckOptions = 
           add("error", node, "image-alt", "<img>에 설명(alt)이 없습니다");
         }
         checkActiveHtml(node.value ?? "", node, add);
+        numbered.html(node.value ?? "");
         break;
     }
   });
 
+  numbered.finish();
   return findings;
 }
 
@@ -240,5 +253,74 @@ function checkBareUrl(node: Node, add: Add) {
     add("error", node, "bare-url", `주소 ${text}가 뒤의 한글까지 링크로 삼켜 깨진 링크가 됩니다. 주소 뒤에 한 칸 띄우거나 [글자](주소)로 쓰세요`);
   } else if (HANGUL.test(text.slice(-1))) {
     add("warning", node, "bare-url", `주소 ${text}가 한글로 끝납니다. 조사(를, 에서, 입니다…)라면 주소 뒤에 한 칸 띄우거나 [글자](주소)로 쓰세요`);
+  }
+}
+
+/**
+ * Numbered equations and figures: each number once, and every in-post
+ * link to `#eq-…`/`#fig-…` lands on one of them (check:dist would
+ * otherwise fail the deploy on a dangling anchor).
+ */
+class Numbered {
+  private readonly ids = new Set<string>();
+  private readonly links: { id: string; node: Node }[] = [];
+  /** A tag whose TeX isn't plain text gets an id we can't predict here. */
+  private opaqueTag = false;
+
+  private readonly add: Add;
+
+  constructor(add: Add) {
+    this.add = add;
+  }
+
+  equation(tex: string, node: Node) {
+    for (const [, label = ""] of tex.matchAll(TEX_TAG)) {
+      if (!plainTag(label)) {
+        this.opaqueTag = true;
+        continue;
+      }
+      const id = equationId(label);
+      if (id) this.claim(id, node, `식 번호 (${label.trim()})`);
+    }
+  }
+
+  figure(caption: string, node: Node) {
+    const id = figureId(caption);
+    if (id) this.claim(id, node, `그림 번호 ${id.slice(4)}`);
+  }
+
+  /** An id written by hand (`<div id="eq-a">`) is a valid target too. */
+  declare(id: string) {
+    this.ids.add(id);
+  }
+
+  html(html: string) {
+    for (const [, id = ""] of html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)) this.declare(id);
+  }
+
+  link(node: Node) {
+    let target = node.url ?? "";
+    if (!/^#(?:eq|fig)-/.test(target)) return;
+    try {
+      target = decodeURIComponent(target);
+    } catch {
+      /* keep it as written */
+    }
+    this.links.push({ id: target.slice(1), node });
+  }
+
+  finish() {
+    for (const { id, node } of this.links) {
+      if (this.ids.has(id) || (id.startsWith("eq-") && this.opaqueTag)) continue;
+      const kind = id.startsWith("eq-") ? "\\tag{…}로 번호를 붙인 식" : "캡션이 \"그림 N\"으로 시작하는 <Figure>";
+      this.add("error", node, "anchor", `#${id}로 가는 링크가 있지만 이 글에 그 번호가 없습니다. ${kind}이 있어야 합니다`);
+    }
+  }
+
+  private claim(id: string, node: Node, what: string) {
+    if (this.ids.has(id)) {
+      this.add("error", node, "anchor", `${what}이(가) 두 번 쓰였습니다. 링크가 한쪽으로만 가니 번호를 하나로 정리하세요`);
+    }
+    this.ids.add(id);
   }
 }

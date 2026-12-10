@@ -1,6 +1,7 @@
 import type { Element, ElementContent, Root } from "hast";
 import { toString } from "hast-util-to-string";
 import { visit } from "unist-util-visit";
+import { equationId } from "../anchors.ts";
 
 const HEADING_RE = /^h[2-4]$/;
 export const FOOTNOTE_LABEL_ID = "footnote-label";
@@ -34,6 +35,8 @@ export function headingDisplayText(text: string, filePath: string | undefined): 
  * - Lazy-loads and async-decodes prose images.
  * - Marks external links `rel="noopener noreferrer"` without forcing a
  *   new tab (readers decide that themselves).
+ * - Gives a display equation numbered with \tag{…} an id (`eq-3.14`) so
+ *   the text can link to it; the first equation with a number wins.
  * - Keeps links to files on this site (a PDF, a dataset) out of Astro's
  *   viewport prefetch and the client router, which would download them
  *   as soon as the link scrolled into view, and again on click.
@@ -41,6 +44,7 @@ export function headingDisplayText(text: string, filePath: string | undefined): 
 export default function rehypeProse() {
   return (tree: Root, file: ProseFile) => {
     let tables = 0;
+    const equations = new Set<string>();
     // Text collected by rehypeHeadingIds before KaTeX ran: toString() on the
     // heading now would read KaTeX's MathML, TeX annotation and HTML copies.
     const collected = new Map(
@@ -59,6 +63,16 @@ export default function rehypeProse() {
           const rendered = needsRenderedLabel(node) ? renderedText(node).replace(/\s+/g, " ").trim() : "";
           if (rendered) labels[id] = rendered;
           appendAnchor(node, id, rendered || collected.get(id));
+        }
+        return;
+      }
+
+      if (node.tagName === "span" && hasClass(node, "katex-display")) {
+        const tag = findByClass(node, "katex-tag");
+        const id = tag ? equationId(renderedText(tag)) : null;
+        if (id && !equations.has(id)) {
+          equations.add(id);
+          node.properties["id"] = id;
         }
         return;
       }
@@ -139,6 +153,14 @@ export function isLocalFile(href: string): boolean {
   const pathname = href.split(/[?#]/)[0] ?? "";
   const ext = /\.([a-z0-9]{1,8})$/i.exec(pathname)?.[1]?.toLowerCase();
   return ext !== undefined && ext !== "html" && ext !== "htm";
+}
+
+function findByClass(root: Element, name: string): Element | undefined {
+  let found: Element | undefined;
+  visit(root, "element", (node) => {
+    if (!found && hasClass(node, name)) found = node;
+  });
+  return found;
 }
 
 function hasClass(node: Element, name: string): boolean {

@@ -354,6 +354,84 @@ const readingMinutes = getReadingMinutes(body);
     }
   });
 
+  // Footnote preview: with a mouse, hovering (or tabbing to) a footnote
+  // number shows the note beside it, so reading doesn't jump to the end
+  // and back. Touch screens keep the plain jump. The preview stays open
+  // while the pointer is over it, so links inside it can be clicked.
+  const canHover = window.matchMedia("(hover: hover) and (pointer: fine)");
+  let previewTimer = 0;
+  function footnotePreview(): HTMLElement {
+    let box = document.getElementById("fn-preview");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "fn-preview";
+      box.className = "fn-preview prose";
+      box.setAttribute("role", "tooltip");
+      box.hidden = true;
+      box.addEventListener("mouseenter", () => window.clearTimeout(previewTimer));
+      box.addEventListener("mouseleave", hideFootnote);
+      document.body.append(box);
+    }
+    return box;
+  }
+  function showFootnote(ref: HTMLAnchorElement) {
+    if (!canHover.matches) return;
+    let id = "";
+    try {
+      id = decodeURIComponent((ref.getAttribute("href") ?? "").slice(1));
+    } catch {
+      return;
+    }
+    const note = document.getElementById(id);
+    if (!note) return;
+    window.clearTimeout(previewTimer);
+    const box = footnotePreview();
+    const copy = note.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[data-footnote-backref]").forEach((a) => a.remove());
+    copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    box.replaceChildren(...Array.from(copy.childNodes));
+    box.hidden = false;
+    ref.setAttribute("aria-describedby", "fn-preview");
+    // Below the number, kept inside the viewport; above it near the bottom.
+    const r = ref.getBoundingClientRect();
+    const width = box.offsetWidth;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), document.documentElement.clientWidth - width - 8);
+    const below = r.bottom + 8 + box.offsetHeight < window.innerHeight;
+    box.style.left = `${left + window.scrollX}px`;
+    box.style.top = `${(below ? r.bottom + 8 : r.top - 8 - box.offsetHeight) + window.scrollY}px`;
+  }
+  function hideFootnote() {
+    window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(() => {
+      const box = document.getElementById("fn-preview");
+      if (box) box.hidden = true;
+      document.querySelectorAll('[aria-describedby="fn-preview"]').forEach((a) => a.setAttribute("aria-describedby", "footnote-label"));
+    }, 150);
+  }
+  const footnoteRef = (event: Event) => (event.target as Element | null)?.closest?.<HTMLAnchorElement>(".prose a[data-footnote-ref]") ?? null;
+  document.addEventListener("mouseover", (event) => {
+    const ref = footnoteRef(event);
+    if (ref) showFootnote(ref);
+  });
+  document.addEventListener("mouseout", (event) => {
+    if (footnoteRef(event)) hideFootnote();
+  });
+  document.addEventListener("focusin", (event) => {
+    const ref = footnoteRef(event);
+    if (ref) showFootnote(ref);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (footnoteRef(event)) hideFootnote();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") document.getElementById("fn-preview")?.setAttribute("hidden", "");
+  });
+  // A click follows the link as before; the preview would only cover the note.
+  document.addEventListener("click", (event) => {
+    if (footnoteRef(event)) document.getElementById("fn-preview")?.setAttribute("hidden", "");
+  });
+  document.addEventListener("astro:before-swap", () => document.getElementById("fn-preview")?.remove());
+
   // "이 글 인용하기": copy the reference or the BibTeX entry.
   document.addEventListener("click", (event) => {
     const button = (event.target as Element | null)?.closest<HTMLButtonElement>(".cite-copy");

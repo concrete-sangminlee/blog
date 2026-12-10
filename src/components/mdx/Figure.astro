@@ -1,4 +1,5 @@
 ---
+import { figureId } from "@/lib/anchors";
 import { localImageSize } from "@/utils/local-image-size";
 
 /**
@@ -7,7 +8,8 @@ import { localImageSize } from "@/utils/local-image-size";
  *   <Figure src="/blog/images/beam.png" alt="단순보 처짐 곡선" caption="그림 1. 단순보 처짐" />
  *
  * `src` is used as-is, so root-relative paths must include the /blog base
- * (the audit flags ones that don't).
+ * (the audit flags ones that don't). A caption that starts with its
+ * number ("그림 2. …") gives the figure an id (`fig-2`) to link to.
  */
 interface Props {
   src: string;
@@ -25,7 +27,7 @@ const width = Astro.props.width ?? size?.width;
 const height = Astro.props.height ?? size?.height;
 ---
 
-<figure>
+<figure id={figureId(caption) ?? undefined}>
   <img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
   {(caption || Astro.slots.has("default")) && (
     <figcaption>{caption}<slot /></figcaption>
