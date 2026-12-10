@@ -11,7 +11,7 @@
 - **PNG social cards**: 글마다 1200×630 카드를 자동 생성합니다. 카카오톡·X·페이스북·슬랙은 SVG `og:image`를 표시하지 않으므로 PNG로 굽고, 목록 썸네일로는 같은 카드를 표시 크기의 두 배(512px) WebP로 줄여 씁니다(약 8KB).
 - **Publish gate**: `draft: false` 글은 `verified: true`가 있어야 스키마·감사·admin 저장을 모두 통과합니다.
 - **One rulebook**: 제목·설명 길이, slug, 날짜, 문체 감사 규칙이 `src/lib/post-rules.ts` 한 곳에 있고 콘텐츠 스키마, `audit:blog`, `new-post`, admin이 모두 이것을 씁니다.
-- **Writing extras**: 단에 맞춰 줄어든 그림은 눌러서 원래 크기로 보기, 섹션 고유 링크(`#`, 누르면 주소가 복사됨), 코드 줄 번호(```` ```python showLineNumbers ````), 모바일 접이식 목차, 태그 기반 관련 글, 각주(한국어 라벨), 가로 스크롤 표, KaTeX(수식이 있는 글에서만 로드), 인쇄용 스타일, MDX 컴포넌트 `<Callout>`·`<Figure>`.
+- **Writing extras**: 단에 맞춰 줄어든 그림은 눌러서 원래 크기로 보기, 섹션 고유 링크(`#`, 누르면 주소가 복사됨), 코드 줄 번호(```` ```python showLineNumbers ````), 모바일 접이식 목차, 태그 기반 관련 글, 각주(한국어 라벨, 마우스를 올리거나 Tab으로 가면 본문 옆에 내용 미리보기), 번호 붙은 식·그림으로 가는 링크(아래 참고), 가로 스크롤 표, KaTeX(수식이 있는 글에서만 로드), 인쇄용 스타일, MDX 컴포넌트 `<Callout>`·`<Figure>`.
 - **Dark-only theme**: 모든 페이지를 다크 테마로 고정합니다. 모든 글자색이 WCAG AA 명도 대비(4.5:1)를 넘습니다.
 - **Accessible & fast**: CI가 매번 axe-core 검사(WCAG 2.2 AA), 페이지 용량 예산, Lighthouse(모바일, 3회 중앙값)를 돌립니다. 접근성·권장사항·SEO는 100, 성능은 85 미만이면 실패합니다. 현재 성능은 홈·글·목록 모두 100입니다.
 - **Cite & history**: 글 끝의 "이 글 인용하기"에서 참고문헌 형식과 BibTeX를 바로 복사할 수 있고, GitHub의 수정 이력으로 이어집니다. 긴 글에는 맨 위로 버튼이 나타납니다.
@@ -61,6 +61,14 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 <Figure src="/blog/images/beam.png" alt="단순보 처짐 곡선" caption="그림 1. 단순보 처짐" />
 ```
 
+식과 그림은 번호로 가리킬 수 있습니다. `\tag{3.14}`를 붙인 식은 `#eq-3.14`, 캡션이 "그림 2."처럼 번호로 시작하는 `<Figure>`는 `#fig-2` 주소를 갖습니다.
+
+```md
+비탄성 영역은 [식 (3.14)](#eq-3.14)를 따르고, 처짐 곡선은 [그림 2](#fig-2)와 같다.
+```
+
+없는 번호로 가는 링크나 두 번 쓴 번호는 감사와 admin 저장 전 점검에서 오류로 잡힙니다.
+
 `type`은 `note`, `tip`, `warning`, `danger` 중 하나입니다. 이미지는 `public/images/`에 두고 `/blog/images/...`로 참조합니다(`/blog`를 빼면 감사에서 오류로 잡힙니다).
 
 `.mdx`에서 본문의 `{…}`는 JavaScript로 실행됩니다(`{1, 2, 3}`이 `3`으로 바뀜). 중괄호를 글자로 쓰려면 `\{ … \}`나 백틱을 쓰세요. 감사가 이를 오류로 잡습니다.
@@ -76,7 +84,7 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 | 명령 | 내용 |
 | --- | --- |
 | `npm run typecheck` | `astro check`: `.astro`와 `.ts` 전체를 strictest 설정으로 검사 |
-| `npm run audit:blog` | 글 감사: 빌드와 같은 파서로 읽어 찾는 문제(`.mdx` 문법과 `{…}`, 없는 컴포넌트, KaTeX가 못 그리는 수식, 글자 그대로 보일 `**`·`~~`·공백 든 이미지 경로·정의 없는 각주, 조사를 삼키는 주소, `===` 밑줄 h1), frontmatter 값의 형식(true/false, 따옴표 문자열, 숫자 태그, URL에 못 쓰는 slug, 대표 이미지의 url·alt), 길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 한 문단의 `$` 두 개 이상(수식으로 읽혀 사라짐: 가격은 `\$`로), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지) |
+| `npm run audit:blog` | 글 감사: 빌드와 같은 파서로 읽어 찾는 문제(`.mdx` 문법과 `{…}`, 없는 컴포넌트, KaTeX가 못 그리는 수식, 글자 그대로 보일 `**`·`~~`·공백 든 이미지 경로·정의 없는 각주, 조사를 삼키는 주소, `===` 밑줄 h1), frontmatter 값의 형식(true/false, 따옴표 문자열, 숫자 태그, URL에 못 쓰는 slug, 대표 이미지의 url·alt), 길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 없는 식·그림 번호로 가는 `#eq-…`·`#fig-…` 링크와 두 번 쓴 번호, 한 문단의 `$` 두 개 이상(수식으로 읽혀 사라짐: 가격은 `\$`로), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지) |
 | `npm test` | 공유 모듈 단위 테스트 (Node 내장 테스트 러너) |
 | `npm run build:fixture` | `tests/fixtures/blog`의 예시 글로 사이트를 `dist-fixture/`에 빌드 |
 | `npm run check:dist` | 빌드 결과의 내부 링크·앵커, 메타데이터, JSON-LD, 소셜 카드 크기, sitemap, 페이지 용량 예산(gzip: HTML 60KB, CSS 70KB, JS 25KB) 검사 |

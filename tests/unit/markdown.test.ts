@@ -69,3 +69,19 @@ describe("rehypeProse links", () => {
     assert.match(html, /<a href="\/blog\/other\/">post<\/a>/);
   });
 });
+
+describe("rehypeProse equation ids", () => {
+  const display = (tag: string) =>
+    `<span class="katex-display"><span class="katex"><span class="katex-html">x<span class="katex-tag"><span class="katex-strut"></span><span class="mord text"><span class="mord">${tag}</span></span></span></span></span></span>`;
+
+  it("gives numbered equations an id from their tag, first one wins", async () => {
+    const html = await run(display("(3.14)") + display("(3.14)") + display("(A 1)"), [[rehypeProse as never]]);
+    assert.equal((html.match(/id="eq-3\.14"/g) ?? []).length, 1);
+    assert.match(html, /id="eq-A-1"/);
+  });
+
+  it("leaves unnumbered equations alone", async () => {
+    const html = await run('<span class="katex-display"><span class="katex">x</span></span>', [[rehypeProse as never]]);
+    assert.doesNotMatch(html, /id=/);
+  });
+});

@@ -64,6 +64,16 @@
   from { color: var(--accent); }
 }
 
+/* A numbered equation or figure a reader jumped to ([식 (2)](#eq-2)). */
+.prose :is(.katex-display, figure):target {
+  animation: target-glow 1.6s ease-out;
+  border-radius: 0.375rem;
+}
+
+@keyframes target-glow {
+  from { background: var(--accent-glow); }
+}
+
 .prose h2 {
   font-size: 1.625rem;
   font-weight: 700;
@@ -588,9 +598,41 @@
   outline: none;
 }
 
+/* Footnote preview (PostLayout): the note beside its number. */
+.fn-preview {
+  position: absolute;
+  z-index: 95;
+  width: max-content;
+  max-width: min(26rem, calc(100vw - 1rem));
+  max-height: 50vh;
+  overflow: auto;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  background: var(--bg-surface-hover);
+  border: 1px solid var(--border-hover);
+  border-radius: 0.5rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.fn-preview[hidden] {
+  display: none;
+}
+
+.fn-preview > :first-child {
+  margin-top: 0;
+}
+
+.fn-preview > :last-child {
+  margin-bottom: 0;
+}
+
 @media print {
   .to-top,
-  .post-cite {
+  .post-cite,
+  .fn-preview {
     display: none !important;
   }
 }

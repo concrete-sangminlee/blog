@@ -109,3 +109,21 @@ describe("checkContent: active HTML (posts share an origin with the admin)", () 
     assert.deepEqual(await rules("<kbd>Ctrl</kbd> + <kbd>C</kbd>"), []);
   });
 });
+
+describe("checkContent: numbered equations and figures", () => {
+  it("accepts links to numbers the post has", async () => {
+    assert.deepEqual(await rules("$$\nx \\tag{1}\n$$\n\n[식 (1)](#eq-1)을 보라"), []);
+    assert.deepEqual(await rules('<Figure src="/blog/a.png" alt="a" caption="그림 2. 처짐" />\n\n[그림 2](#fig-2)', true), []);
+    assert.deepEqual(await rules('<div id="eq-a">x</div>\n\n[식](#eq-a)'), []);
+  });
+
+  it("flags dangling links and numbers used twice", async () => {
+    assert.deepEqual(await rules("[식 (2)](#eq-2)"), ["error:anchor"]);
+    assert.deepEqual(await rules("[그림 1](#fig-1)", true), ["error:anchor"]);
+    assert.deepEqual(await rules("$$\nx \\tag{1}\n$$\n\n$$\ny \\tag{1}\n$$"), ["error:anchor"]);
+  });
+
+  it("doesn't guess ids for tags written in TeX", async () => {
+    assert.deepEqual(await rules("$$\nx \\tag{$\\ast$}\n$$\n\n[식](#eq-whatever)"), []);
+  });
+});

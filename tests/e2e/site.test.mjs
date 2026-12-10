@@ -601,6 +601,56 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
+  it("links to numbered equations and figures", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.locator('.prose a[href="#eq-3.14"]').click();
+    await page.waitForFunction(() => location.hash === "#eq-3.14");
+    const box = await page.locator("#eq-3\\.14").boundingBox();
+    assert.ok(box.y >= 0 && box.y < 450, `equation lands near the top (y=${box.y})`);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+
+    const { page: fig } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    assert.match(await fig.locator("figure#fig-1 figcaption").textContent(), /^그림 1\./);
+    await fig.context().close();
+  });
+
+  it("previews a footnote beside its number with a mouse, not on touch", async () => {
+    const { page, problems } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    const ref = page.locator(".prose a[data-footnote-ref]").nth(1);
+    await ref.scrollIntoViewIfNeeded();
+    await ref.hover();
+    const preview = page.locator("#fn-preview");
+    await preview.waitFor({ state: "visible" });
+    assert.match(await preview.textContent(), /부호 규약은 아래 방향 처짐을 양수로 둔다/);
+    assert.equal(await preview.locator("[data-footnote-backref], [id]").count(), 0, "no back link or duplicate ids in the copy");
+    assert.equal(await ref.getAttribute("aria-describedby"), "fn-preview");
+    const [r, p] = [await ref.boundingBox(), await preview.boundingBox()];
+    assert.ok(p.x >= 0 && p.x + p.width <= 1360, "inside the viewport");
+    assert.ok(Math.abs(p.y - (r.y + r.height)) < 20 || Math.abs(p.y + p.height - r.y) < 20, "next to its number");
+    // The pointer can move onto the preview without it closing.
+    await page.mouse.move(p.x + 10, p.y + 10, { steps: 3 });
+    await page.waitForTimeout(300);
+    assert.equal(await preview.isVisible(), true);
+    await page.mouse.move(5, 5);
+    await preview.waitFor({ state: "hidden" });
+    // Keyboard focus shows it too, and Escape closes it.
+    await ref.focus();
+    await preview.waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await preview.waitFor({ state: "hidden" });
+    assert.deepEqual(problems, []);
+    await page.context().close();
+
+    const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const tap = phone.locator(".prose a[data-footnote-ref]").nth(1);
+    await tap.scrollIntoViewIfNeeded();
+    await tap.tap();
+    await phone.waitForFunction(() => location.hash === "#user-content-fn-1");
+    assert.equal(await phone.locator("#fn-preview:visible").count(), 0);
+    await phone.context().close();
+  });
+
   it("shows a back-to-top button on long posts that returns to the title", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 700 }, isMobile: true });
     const button = page.locator("#to-top");
