@@ -1,6 +1,6 @@
 import type { Element, ElementContent, Root } from "hast";
 import { toString } from "hast-util-to-string";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
 import { equationId } from "../anchors.ts";
 
 const HEADING_RE = /^h[2-4]$/;
@@ -68,11 +68,14 @@ export default function rehypeProse() {
       }
 
       if (node.tagName === "span" && hasClass(node, "katex-display")) {
-        const tag = findByClass(node, "katex-tag");
-        const id = tag ? equationId(renderedText(tag)) : null;
-        if (id && !equations.has(id)) {
+        // One number: the whole formula is the target. Several (rows of an
+        // align block, each with its own tag): each number is its own.
+        const tags = equationTags(node);
+        for (const tag of tags) {
+          const id = equationId(renderedText(tag));
+          if (!id || equations.has(id)) continue;
           equations.add(id);
-          node.properties["id"] = id;
+          (tags.length === 1 ? node : tag).properties["id"] = id;
         }
         return;
       }
@@ -155,12 +158,19 @@ export function isLocalFile(href: string): boolean {
   return ext !== undefined && ext !== "html" && ext !== "htm";
 }
 
-function findByClass(root: Element, name: string): Element | undefined {
-  let found: Element | undefined;
-  visit(root, "element", (node) => {
-    if (!found && hasClass(node, name)) found = node;
+/** The rendered `\tag{…}` numbers of a display formula, one per tag. */
+function equationTags(display: Element): Element[] {
+  const tags: Element[] = [];
+  visit(display, "element", (column) => {
+    if (!hasClass(column, "katex-tag")) return undefined;
+    visit(column, "element", (node) => {
+      if (!hasClass(node, "mord") || !hasClass(node, "text")) return undefined;
+      tags.push(node);
+      return SKIP;
+    });
+    return SKIP;
   });
-  return found;
+  return tags;
 }
 
 function hasClass(node: Element, name: string): boolean {

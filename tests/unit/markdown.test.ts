@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fromHtml } from "hast-util-from-html";
 import { toHtml } from "hast-util-to-html";
+import katex from "katex";
 import type { Root } from "hast";
 import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
 import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
@@ -78,6 +79,14 @@ describe("rehypeProse equation ids", () => {
     const html = await run(display("(3.14)") + display("(3.14)") + display("(A 1)"), [[rehypeProse as never]]);
     assert.equal((html.match(/id="eq-3\.14"/g) ?? []).length, 1);
     assert.match(html, /id="eq-A-1"/);
+  });
+
+  it("gives each number of a multi-row block its own id (real KaTeX output)", async () => {
+    const tex = "\\begin{align} a &= b \\tag{1} \\\\ c &= d \\tag{2} \\end{align}";
+    const html = await run(katex.renderToString(tex, { displayMode: true }), [[rehypeProse as never]]);
+    assert.deepEqual(html.match(/id="[^"]*"/g), ['id="eq-1"', 'id="eq-2"']);
+    const single = await run(katex.renderToString("x \\tag{3.14}", { displayMode: true }), [[rehypeProse as never]]);
+    assert.match(single, /^<span class="katex-display" id="eq-3\.14">/);
   });
 
   it("leaves unnumbered equations alone", async () => {

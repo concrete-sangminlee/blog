@@ -537,6 +537,32 @@ describe("admin", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("inserts links to numbered equations and figures, and they work in the preview", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "본문");
+    await page.click('[popovertarget="ref-menu"]');
+    assert.equal(await page.locator("#ref-empty").isVisible(), true, "explains how to number when nothing is numbered");
+    await page.keyboard.press("Escape");
+    await page.fill("#ed-body", '$$\nx^2 \\tag{3.14}\n$$\n\n<Figure src="/blog/og/index.png" alt="카드" caption="그림 2. 카드" />\n\n');
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.click('[popovertarget="ref-menu"]');
+    assert.equal(await page.locator(".ref-item").count(), 2);
+    assert.equal(await page.locator("#ref-empty").isVisible(), false);
+    const axe = await new AxeBuilder({ page }).include("#ref-menu").analyze();
+    assert.deepEqual(axe.violations.map((v) => v.id), []);
+    await page.locator(".ref-item").first().click();
+    assert.match(await page.inputValue("#ed-body"), /\n\n\[식 \(3\.14\)\]\(#eq-3\.14\)$/);
+    await page.keyboard.type("와 같다");
+    assert.match(await page.inputValue("#ed-body"), /#eq-3\.14\)와 같다$/, "the caret is after the link");
+
+    await page.click("#preview-btn");
+    const frame = page.frameLocator("#preview-frame");
+    await frame.locator('a[href$="#eq-3.14"]').click();
+    await frame.locator('.math-display:target[id="eq-3.14"]').waitFor();
+    assert.equal(await frame.locator("figure#fig-2").count(), 1);
+    assert.deepEqual(problems, []);
+  });
+
   it("follows the deploy of the saved commit until it is live", async () => {
     await openPost(page);
     await page.uncheck("#ed-draft");
@@ -792,6 +818,9 @@ describe("admin", () => {
     assert.equal(await frame.locator("sup.fn-ref a").textContent(), "1");
     assert.match(await frame.locator(".footnotes li").textContent(), /출처 설명/);
     assert.equal(await frame.locator(".callout-tip strong").textContent(), "팁");
+    // An in-page link stays in the preview (it used to load the admin there).
+    await frame.locator("sup.fn-ref a").click();
+    await frame.locator(".footnotes li#fn-1:target").waitFor();
     const box = await page.locator("#preview-dialog").boundingBox();
     const width = await page.evaluate(() => document.documentElement.clientWidth);
     // Centred (within the scrollbar gutter's few pixels), not pinned top-left.

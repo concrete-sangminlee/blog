@@ -208,11 +208,19 @@ const newTokenUrl =
                 <button type="button" class="btn btn-ghost btn-sm" data-format="list" title="목록 (- )">목록</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-format="math" title="수식 블록 ($$ … $$)">수식</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-format="table" title="표 틀 넣기">표</button>
+                <button type="button" class="btn btn-ghost btn-sm" popovertarget="ref-menu" title="번호 붙은 식·그림으로 가는 링크">번호 링크</button>
               </span>
               <button type="button" id="image-btn" class="btn btn-ghost btn-sm">이미지 추가</button>
               <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" multiple hidden />
               <span id="pending-images" class="hint" aria-live="polite"></span>
               <span class="hint shortcut-hint" id="shortcut-hint">⌘B 굵게 · ⌘I 기울임 · ⌘K 링크 · 이미지는 붙여넣기·끌어놓기도 됩니다</span>
+            </div>
+            <div id="ref-menu" class="ref-menu" popover role="dialog" aria-labelledby="ref-heading">
+              <h2 id="ref-heading" class="side-title">번호 링크 넣기</h2>
+              <p id="ref-empty" class="muted small">
+                아직 번호 붙은 식이나 그림이 없습니다. 수식 안에 <code>\tag&#123;1&#125;</code>을 쓰거나, <code>&lt;Figure&gt;</code> 캡션을 "그림 1."로 시작하세요.
+              </p>
+              <ul id="ref-list" class="ref-list"></ul>
             </div>
             <textarea id="ed-body" class="body-input" spellcheck="false" required></textarea>
           </div>
@@ -411,6 +419,12 @@ const newTokenUrl =
     cursor: pointer;
   }
   .admin .chip[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+  .admin .ref-menu { width: min(28rem, calc(100vw - 2rem)); max-height: 70vh; margin: auto; padding: 1rem; overflow: auto; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-hover); border-radius: 0.75rem; }
+  .admin .ref-menu::backdrop { background: rgba(0, 0, 0, 0.5); }
+  .admin .ref-list { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+  .admin .ref-item { display: block; width: 100%; min-height: 2.75rem; padding: 0.5rem 0.75rem; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: inherit; background: none; border: 0; border-radius: 0.5rem; cursor: pointer; }
+  .admin .ref-item:is(:hover, :focus-visible) { background: var(--bg-surface-hover); }
+  .admin .ref-item span { margin-left: 0.5rem; font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); }
   .admin .format-tools { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
   .admin .publish-checklist { margin: 0 0 0.75rem; color: var(--text-secondary); line-height: 1.7; }
   .admin .audit-list button.finding {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { mergeAutosave } from "../../src/admin/autosave.ts";
 import { bodyLine } from "../../src/admin/lines.ts";
-import { previewSource } from "../../src/admin/preview.ts";
+import { displayMath, previewSource } from "../../src/admin/preview.ts";
 import { serializePost } from "../../src/lib/frontmatter.ts";
 
 const post = (description: string, body: string, extra: Record<string, unknown> = {}) =>
@@ -65,5 +65,14 @@ describe("previewSource", () => {
     const { markdown } = previewSource('<Figure src="/a.png" alt="a<b" caption="x & y" />');
     assert.match(markdown, /alt="a&lt;b"/);
     assert.match(markdown, /<figcaption>x &amp; y<\/figcaption>/);
+  });
+
+  it("gives numbered equations and figures the ids the site gives them", () => {
+    assert.equal(displayMath("x \\tag{3.14}", "X"), '<div class="math-display" id="eq-3.14">X</div>');
+    assert.equal(displayMath("x", "X"), '<div class="math-display">X</div>');
+    assert.equal(displayMath("a \\tag{1} \\\\ b \\tag{2}", "X"), '<div class="math-display" id="eq-1"><span id="eq-2"></span>X</div>');
+    const { markdown } = previewSource(`<Figure src="/a.png" alt="a" caption="그림 2. Young's modulus" />`);
+    assert.match(markdown, /<figure id="fig-2">/);
+    assert.match(markdown, /<figcaption>그림 2\. Young's modulus<\/figcaption>/);
   });
 });
