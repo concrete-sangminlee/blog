@@ -1,6 +1,6 @@
 # Notes for agents working on this repo
 
-Personal blog (Korean) at https://concrete-sangminlee.github.io/blog/, built with Astro 7 and deployed to GitHub Pages by `.github/workflows/deploy.yml` after the same CI that runs on pull requests. README.md covers features, commands and the admin in detail. Read it before changing behaviour it describes, and keep it accurate.
+Personal blog (Korean) at https://concrete-sangminlee.github.io/blog/, built with Astro 7 and deployed to GitHub Pages by `.github/workflows/deploy.yml` after the same CI that runs on pull requests. README.md is a short front page; the detail lives in `docs/`: `writing.md` (publishing steps, MDX components, numbered equations and figures), `admin.md` and `development.md` (commands, features, checks, deployment, search registration). Read the relevant one before changing behaviour it describes, and keep it accurate. Put new detail there, not in the README.
 
 ## Owner's standing decisions
 

@@ -3,7 +3,7 @@
 # owner's homepage repository, so this file is inert at /blog/robots.txt.
 # For search engines to find the blog, add this line to THAT file:
 #   Sitemap: https://concrete-sangminlee.github.io/blog/sitemap-index.xml
-# (README "검색 등록" has the full steps.) The admin is kept out of search
+# (docs/development.md "검색 등록" has the full steps.) The admin is kept out of search
 # by its own <meta name="robots" content="noindex, nofollow">.
 User-agent: *
 Allow: /

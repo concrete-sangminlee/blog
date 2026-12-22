@@ -42,7 +42,7 @@ export const AUTHOR = {
 /**
  * Search-engine ownership codes, emitted as <meta> on the home page when
  * set: Google Search Console (URL-prefix property for the /blog/ URL) and
- * Naver Search Advisor. See README "검색 등록".
+ * Naver Search Advisor. See docs/development.md "검색 등록".
  */
 export const VERIFICATION = {
   google: "",
