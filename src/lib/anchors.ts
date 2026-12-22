@@ -1,3 +1,5 @@
+import { maskCode } from "./post-rules.ts";
+
 /**
  * Addresses for numbered equations and figures, so a post can link to
  * "식 (3.14)" with `[식 (3.14)](#eq-3.14)` and to "그림 2" with
@@ -44,4 +46,43 @@ export const TEX_TAG = /\\tag\*?\s*\{([^{}]*)\}/g;
 /** True for a tag whose TeX is plain text, so its id is the same before and after KaTeX. */
 export function plainTag(label: string): boolean {
   return /^[\p{L}\p{N}.\-\s]+$/u.test(label);
+}
+
+/** A numbered equation or figure a post can link to. */
+export interface NumberedTarget {
+  id: string;
+  /** Link text: "식 (3.14)", "그림 2". */
+  label: string;
+  /** What it is, to tell several apart: the TeX or the caption. */
+  hint: string;
+}
+
+const FIGURE_CAPTION = /<Figure\b(?:"[^"]*"|'[^']*'|[^>"'])*?\scaption=(?:"([^"]*)"|'([^']*)')/g;
+
+/** The body's numbered equations and figures in reading order (code skipped), for the admin's link menu. */
+export function numberedTargets(body: string): NumberedTarget[] {
+  const { prose } = maskCode(body);
+  const found: (NumberedTarget & { index: number })[] = [];
+  for (const block of prose.matchAll(/\$\$([\s\S]*?)\$\$/g)) {
+    const tex = block[1] ?? "";
+    for (const tag of tex.matchAll(TEX_TAG)) {
+      const number = (tag[1] ?? "").trim();
+      const id = plainTag(number) ? equationId(number) : null;
+      if (!id) continue;
+      const label = tag[0].startsWith("\\tag*") ? `식 ${number}` : `식 (${number})`;
+      found.push({ id, label, hint: tex.replace(TEX_TAG, "").replace(/\s+/g, " ").trim(), index: block.index + tag.index });
+    }
+  }
+  for (const figure of prose.matchAll(FIGURE_CAPTION)) {
+    const caption = figure[1] ?? figure[2] ?? "";
+    const id = figureId(caption);
+    if (!id) continue;
+    const label = (FIGURE_NUMBER.exec(caption)?.[0] ?? "").trim();
+    found.push({ id, label, hint: caption.slice(label.length).replace(/^[\s.:]+/, "").trim(), index: figure.index });
+  }
+  const seen = new Set<string>();
+  return found
+    .sort((a, b) => a.index - b.index)
+    .filter(({ id }) => !seen.has(id) && seen.add(id))
+    .map(({ id, label, hint }) => ({ id, label, hint }));
 }

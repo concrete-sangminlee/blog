@@ -3,6 +3,26 @@
  * renders. Framework-free so it is unit-tested in Node.
  */
 
+import { equationId, figureId, plainTag, TEX_TAG } from "../lib/anchors.ts";
+
+/** A display formula with the ids the build gives its `\tag{…}` numbers, so links to them work. */
+export function displayMath(tex: string, html: string): string {
+  const ids = [...tex.matchAll(TEX_TAG)]
+    .map(([, label = ""]) => (plainTag(label) ? equationId(label) : null))
+    .filter((id) => id !== null);
+  const [first, ...rest] = ids;
+  return `<div class="math-display"${first ? ` id="${first}"` : ""}>${rest.map((id) => `<span id="${id}"></span>`).join("")}${html}</div>`;
+}
+
+/**
+ * Point in-page links at the preview itself. A srcdoc frame resolves "#x"
+ * against the admin's address, so a click on a footnote or an equation
+ * link loaded the admin page into the preview.
+ */
+export function framePageLinks(html: string): string {
+  return html.replaceAll('href="#', 'href="about:srcdoc#');
+}
+
 /* Preview: rendered in a sandboxed iframe (no scripts, opaque origin). */
 export const PREVIEW_STYLE = `
   body{margin:0;padding:2rem 1.5rem;background:#08080a;color:#e4e0d9;font:17px/1.85 "Pretendard Variable",system-ui,sans-serif;word-break:keep-all}
@@ -16,7 +36,7 @@ export const PREVIEW_STYLE = `
   table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #1a1a1e;padding:.6rem .8rem}th:not([align]),td:not([align]){text-align:left}
   img{max-width:100%;height:auto;border-radius:.6rem;background:#f4f2ee}iframe,video{display:block;max-width:100%;border:0}hr{border:0;height:1px;background:#1a1a1e;margin:3rem 0}
   .lede{color:#9b968f}figure{margin:2rem 0}figcaption{text-align:center;font-size:.85rem;color:#85807a}
-  .math-display{overflow-x:auto;margin:1.5rem 0}
+  .math-display{overflow-x:auto;margin:1.5rem 0}.math-display:target,figure:target{background:rgba(232,168,73,.15);border-radius:.375rem}
   .callout{margin:2rem 0;padding:1rem 1.25rem;border-left:3px solid #e8a849;border-radius:.5rem;background:rgba(232,168,73,.06)}
   .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}
   .fn-ref a{font-size:.75em;text-decoration:none}.footnotes{margin-top:3rem;padding-top:1rem;border-top:1px solid #1a1a1e;font-size:.9rem;color:#9b968f}.footnotes h2{font-size:.75rem;border:0;margin-top:0}`;
@@ -27,7 +47,10 @@ export const PREVIEW_STYLE = `
  * written (an "import numpy" line inside a fence is code, not MDX).
  */
 export function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
-  const attr = (attrs: string, name: string) => attrs.match(new RegExp(`${name}=["']([^"']*)["']`))?.[1] ?? "";
+  const attr = (attrs: string, name: string) => {
+    const match = attrs.match(new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)')`));
+    return match?.[1] ?? match?.[2] ?? "";
+  };
   const escapeAttr = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
   const definitions = new Map<string, string>();
   const order: string[] = [];
@@ -60,7 +83,7 @@ export function previewSource(markdown: string): { markdown: string; footnotes: 
         })
         .replace(/<\/Callout>/g, "\n\n</div>")
         .replace(/<Figure\b([^>]*?)\/>/g, (_, attrs: string) =>
-          `<figure><img src="${escapeAttr(attr(attrs, "src"))}" alt="${escapeAttr(attr(attrs, "alt"))}"><figcaption>${escapeAttr(attr(attrs, "caption"))}</figcaption></figure>`,
+          `<figure${figureId(attr(attrs, "caption")) ? ` id="${figureId(attr(attrs, "caption"))}"` : ""}><img src="${escapeAttr(attr(attrs, "src"))}" alt="${escapeAttr(attr(attrs, "alt"))}"><figcaption>${escapeAttr(attr(attrs, "caption"))}</figcaption></figure>`,
         )
         // Footnote references become numbered superscripts, as on the site.
         .replace(/\[\^([^\]\s]+)\](?!:)/g, (_match, label: string) => {

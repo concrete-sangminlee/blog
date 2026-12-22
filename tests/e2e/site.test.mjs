@@ -407,10 +407,10 @@ describe("fixture site in a browser", () => {
     await page.context().close();
 
     const { page: math } = await open("/blog/column-buckling-notes/", { viewport: { width: 375, height: 740 }, isMobile: true });
-    const tagged = math.locator(".katex-display:has(.katex-tag)");
+    const tagged = math.locator("#eq-3\\.14");
     await tagged.scrollIntoViewIfNeeded();
     const t = await math.evaluate(() => {
-      const d = document.querySelector(".katex-display:has(.katex-tag)");
+      const d = document.getElementById("eq-3.14");
       const bases = d.querySelectorAll(".katex-html > .katex-base");
       return {
         tag: d.querySelector(".katex-tag").getBoundingClientRect().left,
@@ -422,6 +422,9 @@ describe("fixture site in a browser", () => {
     assert.ok(t.tag >= t.formulaEnd - 1, "the equation number follows the formula instead of covering it");
     assert.equal(t.focusable, "0", "a formula that scrolls can be scrolled from the keyboard");
     assert.ok(t.overflow <= 0);
+    const rows = math.locator(".katex-display:has(#eq-3\\.16)");
+    assert.equal(await rows.getAttribute("tabindex"), null, "a numbered align block that fits is not a scroll region");
+    assert.equal(await rows.locator("#eq-3\\.15").count(), 1, "each row has its own address");
     await math.context().close();
 
     const { page: video } = await open("/blog/plain-markdown-post/", { viewport: { width: 375, height: 740 }, isMobile: true });

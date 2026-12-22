@@ -17,7 +17,8 @@ import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddi
 import { formatBytes, ImageRejected, prepareImage, type PreparedImage } from "./images";
 import { clearAutosave, mergeAutosave, readAutosave, storeAutosave, type Autosave } from "./autosave";
 import { bodyLine } from "./lines";
-import { PREVIEW_STYLE, previewSource } from "./preview";
+import { displayMath, framePageLinks, PREVIEW_STYLE, previewSource } from "./preview";
+import { numberedTargets } from "@/lib/anchors";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
 /*
@@ -111,6 +112,9 @@ const ui = {
   pendingImages: $("pending-images"),
   auditSummary: $("audit-summary"),
   publishChecklist: $("publish-checklist"),
+  refMenu: $("ref-menu"),
+  refList: $("ref-list"),
+  refEmpty: $("ref-empty"),
   auditList: $<HTMLUListElement>("audit-list"),
   editorStatus: $("editor-status"),
   deployStatus: $("deploy-status"),
@@ -1163,6 +1167,38 @@ document.querySelector(".format-tools")?.addEventListener("click", (event) => {
   }
 });
 
+/**
+ * "번호 링크": lists the body's numbered equations and figures when it
+ * opens; choosing one inserts `[식 (3.14)](#eq-3.14)` at the caret (or
+ * around the selected words).
+ */
+ui.refMenu.addEventListener("beforetoggle", (event) => {
+  if ((event as ToggleEvent).newState !== "open") return;
+  const targets = numberedTargets(ui.body.value);
+  ui.refEmpty.hidden = targets.length > 0;
+  ui.refList.replaceChildren(
+    ...targets.map(({ id, label, hint }) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ref-item";
+      const name = document.createElement("strong");
+      name.textContent = label;
+      const detail = document.createElement("span");
+      detail.textContent = hint;
+      button.append(name, " ", detail);
+      button.addEventListener("click", () => {
+        ui.refMenu.hidePopover();
+        const { selectionStart, selectionEnd, value } = ui.body;
+        const link = `[${value.slice(selectionStart, selectionEnd) || label}](#${id})`;
+        insertText(ui.body, link, link.length, link.length);
+      });
+      item.append(button);
+      return item;
+    }),
+  );
+});
+
 // Shortcut names follow the platform: ⌘ on Apple devices, Ctrl elsewhere.
 if (!/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
   ui.shortcutHint.textContent = ui.shortcutHint.textContent?.replaceAll("⌘", "Ctrl+") ?? "";
@@ -1482,7 +1518,7 @@ async function openPreview() {
           const match = src.match(/^\$\$\s*\n?([\s\S]+?)\n?\s*\$\$(?:\n|$)/);
           return match ? { type: "mathBlock", raw: match[0], text: match[1] ?? "" } : undefined;
         },
-        renderer: (token) => `<div class="math-display">${tex(String(token["text"]), true)}</div>`,
+        renderer: (token) => displayMath(String(token["text"]), tex(String(token["text"]), true)),
       },
       {
         name: "mathInline",
@@ -1509,7 +1545,7 @@ async function openPreview() {
     html = html.split(`src="${image.url}"`).join(`src="data:${image.type};base64,${bytesToBase64(image.bytes)}"`);
   }
   const katexHref = new URL(katexStylesheet, location.href).href;
-  ui.previewFrame.srcdoc = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="${katexHref}"><style>${PREVIEW_STYLE}</style></head><body><main><h1>${escape(title)}</h1><p class="lede">${escape(ui.desc.value)}</p>${html}</main></body></html>`;
+  ui.previewFrame.srcdoc = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="${katexHref}"><style>${PREVIEW_STYLE}</style></head><body><main><h1>${escape(title)}</h1><p class="lede">${escape(ui.desc.value)}</p>${framePageLinks(html)}</main></body></html>`;
   ui.previewDialog.showModal();
 }
 
