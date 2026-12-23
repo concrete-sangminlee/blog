@@ -9,13 +9,22 @@ const currentPath = Astro.url.pathname;
 <noscript>
   <!-- The mobile menu is JS-only. Without JS the button would do nothing,
        so phones get the links as a row in a header that scrolls away
-       (a fixed header that tall would cover the page title). -->
+       (a fixed header that tall would cover the page title). The wide
+       header stays fixed and always has the backdrop the script adds on
+       scroll; !important because the scoped rule below outranks an id. -->
   <style>
     #mobile-menu-btn { display: none !important; }
-    @media (max-width: 767.98px) {
+    @media (width < 48rem) {
       #site-header { position: static !important; }
       .header-spacer { display: none !important; }
       #mobile-nav { display: flex !important; flex-direction: row; flex-wrap: wrap; }
+    }
+    @media (width >= 48rem) {
+      #site-header {
+        background-color: color-mix(in srgb, var(--bg) 92%, transparent) !important;
+        backdrop-filter: blur(16px) saturate(1.2);
+        border-bottom: 1px solid var(--border);
+      }
     }
   </style>
 </noscript>
@@ -196,7 +205,10 @@ const currentPath = Astro.url.pathname;
     transition: all 0.2s ease;
   }
 
-  @media (max-width: 767.98px) {
+  /* In rem, like the md: classes that show the desktop links. A px
+     breakpoint parts from them when the reader's default font size is
+     not 16px, and the widths in between would have no navigation. */
+  @media (width < 48rem) {
     .mobile-menu-btn {
       display: flex;
     }
@@ -291,7 +303,7 @@ const currentPath = Astro.url.pathname;
       const next = e.relatedTarget as Node | null;
       if (isOpen && next && !header!.contains(next)) setMobileMenu(false);
     }, { signal });
-    window.matchMedia("(min-width: 768px)").addEventListener("change", (e) => {
+    window.matchMedia("(width >= 48rem)").addEventListener("change", (e) => {
       if (e.matches && isOpen) setMobileMenu(false);
     }, { signal });
   }

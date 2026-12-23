@@ -461,6 +461,17 @@ describe("fixture site in a browser", () => {
     assert.equal(navs, 1, "desktop shows one navigation, not both");
     await page.context().close();
 
+    // No script adds the scrolled look, so the wide fixed header has it
+    // from the start. (A fresh page: resizing would start a transition.)
+    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
+    const bar = await wide.evaluate(() => {
+      const style = getComputedStyle(document.getElementById("site-header"));
+      return { position: style.position, background: style.backgroundColor };
+    });
+    assert.equal(bar.position, "fixed");
+    assert.notEqual(bar.background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
+    await wide.context().close();
+
     const { page: forced } = await open("/blog/", { forcedColors: "active" });
     const current = await forced.evaluate(() => getComputedStyle(document.querySelector('nav a[aria-current="page"]')).textDecorationLine);
     assert.equal(current, "underline", "the current page is marked without colour");
@@ -504,6 +515,48 @@ describe("fixture site in a browser", () => {
     for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
     assert.equal(await button.getAttribute("aria-expanded"), "false", "focus leaving the header closes it");
     await page.context().close();
+  });
+
+  it("shows the links or the menu button at every width, whatever the default font size", async () => {
+    const shown = async (page) => ({
+      links: await page.locator('#site-header nav[aria-label="주 메뉴"]').isVisible(),
+      button: await page.locator("#mobile-menu-btn").isVisible(),
+    });
+
+    // At the usual 16px the switch stays at 768px.
+    const { page: usual } = await open("/blog/structural-analysis-notes/", { viewport: { width: 767, height: 700 } });
+    assert.deepEqual(await shown(usual), { links: false, button: true }, "767px");
+    for (const width of [768, 769]) {
+      await usual.setViewportSize({ width, height: 700 });
+      assert.deepEqual(await shown(usual), { links: true, button: false }, `${width}px`);
+    }
+    await usual.context().close();
+
+    // Chrome's "Large" font size is 20px, which moves Tailwind's md: (48rem)
+    // to 960px: a 900px window is then on the phone side of it.
+    const large = async (options = {}) => {
+      const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 900, height: 700 }, ...options });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20 } });
+      await page.reload();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "20px");
+      return page;
+    };
+    const page = await large();
+    assert.deepEqual(await shown(page), { links: false, button: true }, "900px at 20px");
+    await page.locator("#mobile-menu-btn").click();
+    assert.equal(await page.locator("#mobile-nav").isVisible(), true);
+    // Widening to the desktop links closes the menu, and it stays closed.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.locator('#mobile-menu-btn[aria-expanded="false"]').waitFor({ state: "attached" });
+    assert.deepEqual(await shown(page), { links: true, button: false }, "1000px at 20px");
+    await page.setViewportSize({ width: 900, height: 700 });
+    assert.equal(await page.locator("#mobile-nav").isVisible(), false);
+    await page.context().close();
+
+    const noJs = await large({ javaScriptEnabled: false });
+    assert.equal(await noJs.locator("#site-header nav:visible").count(), 1, "without JavaScript the link row shows");
+    await noJs.context().close();
   });
 
   it("highlights the TOC entry the reader clicked, even at the bottom of a tall page", async () => {
