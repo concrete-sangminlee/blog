@@ -885,6 +885,33 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
+  it("keeps the footnote preview, and the selection inside it, when a drag runs past its edge", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    // Fake timers: a close that is pending runs in the fast-forward, so
+    // "still open" is checked without waiting.
+    await page.clock.install();
+    const preview = page.locator("#fn-preview");
+    await page.locator(".prose a[data-footnote-ref]").nth(1).hover();
+    await preview.waitFor({ state: "visible" });
+    const box = await preview.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 60, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 40, y, { steps: 6 });
+    await page.clock.fastForward(1000);
+    assert.equal(await preview.isVisible(), true, "open while the button is down outside it");
+    await page.mouse.up();
+    await page.clock.fastForward(1000);
+    assert.equal(await preview.isVisible(), true, "and after the release, so the selection can be copied");
+    const selected = await page.evaluate(() => getSelection().toString());
+    assert.ok(selected.length > 0 && (await preview.innerText()).includes(selected), `only the note's text is selected: ${JSON.stringify(selected.slice(0, 80))}`);
+    // The next press elsewhere closes it.
+    await page.mouse.click(5, 300);
+    await preview.waitFor({ state: "hidden" });
+    await page.context().close();
+  });
+
   it("leaves the footnote preview in place over a number inside it", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
     await page.evaluate(() => {

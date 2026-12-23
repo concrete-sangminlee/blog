@@ -629,6 +629,13 @@
   display: none;
 }
 
+/* The box sits at the end of <body>, so a drag that starts in it and
+   overshoots its edge would select the page from there to the note. */
+body:has(.fn-preview:active) > :not(.fn-preview) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .fn-preview > :first-child {
   margin-top: 0;
 }
