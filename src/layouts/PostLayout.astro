@@ -376,13 +376,8 @@ const readingMinutes = getReadingMinutes(body);
   }
   function showFootnote(ref: HTMLAnchorElement) {
     if (!canHover.matches) return;
-    let id = "";
-    try {
-      id = decodeURIComponent((ref.getAttribute("href") ?? "").slice(1));
-    } catch {
-      return;
-    }
-    const note = document.getElementById(id);
+    // Not decoded: a Korean label ([^출처]) is percent-encoded in the id too.
+    const note = document.getElementById((ref.getAttribute("href") ?? "").slice(1));
     if (!note) return;
     window.clearTimeout(previewTimer);
     const box = footnotePreview();
@@ -404,11 +399,17 @@ const readingMinutes = getReadingMinutes(body);
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(() => {
       const box = document.getElementById("fn-preview");
+      // Pressing the mouse in the box takes focus from the number; keep the
+      // box for the click or selection. Its mouseleave hides it later.
+      if (box?.matches(":hover")) return;
       if (box) box.hidden = true;
       document.querySelectorAll('[aria-describedby="fn-preview"]').forEach((a) => a.setAttribute("aria-describedby", "footnote-label"));
     }, 150);
   }
-  const footnoteRef = (event: Event) => (event.target as Element | null)?.closest?.<HTMLAnchorElement>(".prose a[data-footnote-ref]") ?? null;
+  // Numbers in the text only: showing a note for one inside the box would
+  // replace the box's contents under the pointer.
+  const footnoteRef = (event: Event) =>
+    (event.target as Element | null)?.closest?.<HTMLAnchorElement>(".prose:not(#fn-preview) a[data-footnote-ref]") ?? null;
   document.addEventListener("mouseover", (event) => {
     const ref = footnoteRef(event);
     if (ref) showFootnote(ref);
@@ -418,7 +419,8 @@ const readingMinutes = getReadingMinutes(body);
   });
   document.addEventListener("focusin", (event) => {
     const ref = footnoteRef(event);
-    if (ref) showFootnote(ref);
+    // Following a note's back link with the mouse focuses the number too.
+    if (ref?.matches(":focus-visible")) showFootnote(ref);
   });
   document.addEventListener("focusout", (event) => {
     if (footnoteRef(event)) hideFootnote();
@@ -428,7 +430,7 @@ const readingMinutes = getReadingMinutes(body);
   });
   // A click follows the link as before; the preview would only cover the note.
   document.addEventListener("click", (event) => {
-    if (footnoteRef(event)) document.getElementById("fn-preview")?.setAttribute("hidden", "");
+    if ((event.target as Element | null)?.closest(".prose a[data-footnote-ref]")) document.getElementById("fn-preview")?.setAttribute("hidden", "");
   });
   document.addEventListener("astro:before-swap", () => document.getElementById("fn-preview")?.remove());
 

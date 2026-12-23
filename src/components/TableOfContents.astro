@@ -173,7 +173,12 @@ const { headings, variant } = Astro.props;
       // while it is on screen but out of reach; otherwise, at the very
       // bottom, the last section is active.
       const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-      const wanted = decodeURIComponent(location.hash.slice(1));
+      let wanted = "";
+      try {
+        wanted = decodeURIComponent(location.hash.slice(1));
+      } catch {
+        // A link cut off inside a percent escape names no section.
+      }
       const pinned = headings.find((h) => {
         if (h.id !== wanted) return false;
         const top = h.getBoundingClientRect().top;

@@ -180,6 +180,9 @@ function hasClass(node: Element, name: string): boolean {
 
 function appendAnchor(heading: Element, id: string, collectedText?: string) {
   const text = (collectedText ?? toString(heading)).trim();
+  // The permalink sits inside the heading, so its label would join the
+  // heading's name ("결과 비교‘결과 비교’ 섹션 링크") in screen readers.
+  if (text) heading.properties["ariaLabel"] ??= text;
   const anchor: ElementContent = {
     type: "element",
     tagName: "a",
