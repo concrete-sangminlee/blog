@@ -38,6 +38,7 @@ export function citationKey(input: CitationInput): string {
 
 export function bibtex(input: CitationInput): string {
   const { year, month, day } = ymd(input.published, input.timeZone);
+  const updated = input.updated && ymd(input.updated, input.timeZone);
   const fields: [string, string][] = [
     ["author", `${input.author.family}, ${input.author.given}`],
     ["title", `{${bibtexEscape(input.title)}}`],
@@ -45,12 +46,9 @@ export function bibtex(input: CitationInput): string {
     ["year", year],
     ["month", month],
     ["day", day],
-    ["note", bibtexEscape(input.siteName)],
+    // Not `urldate`: that is the day the reader opened the page.
+    ["note", bibtexEscape(input.siteName) + (updated ? `, updated ${updated.year}-${updated.month}-${updated.day}` : "")],
   ];
-  if (input.updated) {
-    const u = ymd(input.updated, input.timeZone);
-    fields.push(["urldate", `${u.year}-${u.month}-${u.day}`]);
-  }
   const body = fields.map(([k, v]) => `  ${k} = {${v}}`).join(",\n");
   return `@misc{${citationKey(input)},\n${body}\n}`;
 }

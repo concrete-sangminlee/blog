@@ -38,7 +38,7 @@ describe("fixture build output", () => {
 
   it("adds section permalinks, wraps tables and localises footnotes", async () => {
     const html = await read("structural-analysis-notes/index.html");
-    assert.match(html, /<h2 id="결과-비교">결과 비교<a class="heading-anchor" href="#결과-비교" aria-label="‘결과 비교’ 섹션 링크">/);
+    assert.match(html, /<h2 id="결과-비교" aria-label="결과 비교">결과 비교<a class="heading-anchor" href="#결과-비교" aria-label="‘결과 비교’ 섹션 링크">/);
     assert.match(html, /<div class="table-scroll" tabindex="0" role="region"/);
     assert.match(html, /id="footnote-label">각주<\/h2>/, "footnote heading has no permalink");
     assert.doesNotMatch(html, /data-toc-slug="footnote-label"/, "footnotes are not a TOC section");
@@ -49,7 +49,7 @@ describe("fixture build output", () => {
   it("collects heading ids and TOC text before KaTeX renders them", async () => {
     const html = await read("column-buckling-notes/index.html");
     // "### $K$ 값이 뜻하는 것": TeX source, not KaTeX's three copies ("KKK").
-    assert.match(html, /<h3 id="k-값이-뜻하는-것">/);
+    assert.match(html, /<h3 id="k-값이-뜻하는-것" aria-label="K 값이 뜻하는 것">/);
     assert.match(html, /data-toc-slug="k-값이-뜻하는-것"[^>]*>\s*K 값이 뜻하는 것\s*</);
     assert.match(html, /aria-label="‘K 값이 뜻하는 것’ 섹션 링크"/);
     assert.doesNotMatch(html, /KKK/);
@@ -637,6 +637,12 @@ describe("fixture site in a browser", () => {
     assert.equal(await preview.isVisible(), true);
     await page.mouse.move(5, 5);
     await preview.waitFor({ state: "hidden" });
+    // A note with a Korean label, whose id is percent-encoded.
+    await page.locator(".prose a[data-footnote-ref]").first().hover();
+    await preview.waitFor({ state: "visible" });
+    assert.match(await preview.textContent(), /한국어 라벨을 쓴 각주도/);
+    await page.mouse.move(5, 5);
+    await preview.waitFor({ state: "hidden" });
     // Keyboard focus shows it too, and Escape closes it.
     await ref.focus();
     await preview.waitFor({ state: "visible" });
@@ -652,6 +658,123 @@ describe("fixture site in a browser", () => {
     await phone.waitForFunction(() => location.hash === "#user-content-fn-1");
     assert.equal(await phone.locator("#fn-preview:visible").count(), 0);
     await phone.context().close();
+  });
+
+  it("does not open the footnote preview when the mouse follows a back link", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    const ref = page.locator(".prose a[data-footnote-ref]").nth(1);
+    const preview = page.locator("#fn-preview");
+    await ref.click();
+    await page.locator('[data-footnote-backref][href="#user-content-fnref-1"]').click();
+    await page.mouse.move(2, 300);
+    await page.waitForFunction(() => document.activeElement?.id === "user-content-fnref-1");
+    await page.waitForTimeout(400);
+    assert.equal(await preview.isVisible(), false);
+    // The keyboard's back link still shows it.
+    await page.locator('[data-footnote-backref][href="#user-content-fnref-1"]').focus();
+    await page.keyboard.press("Enter");
+    await preview.waitFor({ state: "visible" });
+    await page.context().close();
+  });
+
+  it("keeps a long footnote preview between the header and the window's bottom", async () => {
+    for (const viewport of [{ width: 1360, height: 640 }, { width: 680, height: 450 }]) {
+      const { page } = await open("/blog/structural-analysis-notes/", { viewport });
+      await page.evaluate(() => {
+        document.documentElement.style.scrollBehavior = "auto";
+        const text = document.querySelector("#user-content-fn-1 p");
+        text.prepend("가정과 부호 규약을 길게 설명하는 각주이다. ".repeat(30));
+      });
+      const ref = page.locator(".prose a[data-footnote-ref]").nth(1);
+      const preview = page.locator("#fn-preview");
+      const inside = async (label) => {
+        await preview.waitFor({ state: "visible" });
+        const box = await preview.boundingBox();
+        const header = await page.locator("#site-header").boundingBox();
+        assert.ok(box.y >= header.y + header.height, `${label}: top ${box.y} is under the header`);
+        assert.ok(box.y + box.height <= viewport.height, `${label}: bottom ${box.y + box.height}`);
+      };
+      for (const at of [0.2, 0.44, 0.48, 0.52, 0.56, 0.8]) {
+        await page.mouse.move(2, viewport.height - 2);
+        await ref.evaluate((el, y) => window.scrollBy(0, el.getBoundingClientRect().top - y), viewport.height * at);
+        const r = await ref.boundingBox();
+        await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+        await inside(`${viewport.width}x${viewport.height} at ${at}`);
+        await page.keyboard.press("Escape");
+      }
+      // Tab from outside the window: the box is placed before the scroll ends.
+      await page.mouse.move(2, viewport.height - 2);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator(".prose a[data-footnote-ref]").first().focus();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.keyboard.press("Tab");
+      await inside(`${viewport.width}x${viewport.height} by Tab`);
+      await page.context().close();
+    }
+  });
+
+  it("keeps the footnote preview open while the mouse is pressed in it", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    const preview = page.locator("#fn-preview");
+    await page.locator(".prose a[data-footnote-ref]").first().focus();
+    await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "visible" });
+    const box = await preview.boundingBox();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    assert.equal(await preview.isVisible(), true);
+    await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.ok((await page.evaluate(() => getSelection().toString())).length > 0, "the note's text can be selected");
+    await page.mouse.move(2, 5);
+    await preview.waitFor({ state: "hidden" });
+    // Tabbing on closes it even when the mouse happens to rest in it.
+    await page.locator(".prose a[data-footnote-ref]").first().focus();
+    await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "visible" });
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "hidden" });
+    await page.context().close();
+  });
+
+  it("leaves the footnote preview in place over a number inside it", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.evaluate(() => {
+      const number = document.querySelector("#user-content-fnref-1").closest("sup").cloneNode(true);
+      document.querySelector("#user-content-fn-1 p").prepend(number);
+    });
+    await page.locator("#user-content-fnref-1").first().hover();
+    const preview = page.locator("#fn-preview");
+    await preview.waitFor({ state: "visible" });
+    const before = await preview.boundingBox();
+    const nested = preview.locator("a[data-footnote-ref]");
+    await nested.hover();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await preview.boundingBox(), before);
+    await nested.click();
+    await preview.waitFor({ state: "hidden" });
+    await page.context().close();
+  });
+
+  it("highlights the table of contents on a cut-off section link", async () => {
+    const { page, problems } = await open("/blog/structural-analysis-notes/#%EA%B2%B0%EA", { viewport: { width: 1360, height: 900 } });
+    await page.mouse.wheel(0, 1200);
+    await page.locator('.toc-sticky [data-toc-slug][aria-current="location"]').waitFor();
+    await page.locator('a[rel="prev"]').click();
+    await page.waitForURL("**/attention-basics/");
+    await page.locator('.toc-sticky [data-toc-slug][aria-current="location"]').waitFor();
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("names headings without their permalink's label", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    assert.equal(await page.getByRole("heading", { name: "문제 설정", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("link", { name: "‘문제 설정’ 섹션 링크", exact: true }).count(), 1);
+    await page.context().close();
   });
 
   it("shows a back-to-top button on long posts that returns to the title", async () => {

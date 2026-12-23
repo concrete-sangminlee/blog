@@ -29,7 +29,9 @@ describe("citation", () => {
     assert.ok(entry.includes("title = {{단순보 처짐 \\& 50\\% 하중: \\$wL\\textasciicircum{}4\\$ 검증}}"), entry);
     assert.match(entry, /year = \{2026\},\n  month = \{01\},\n  day = \{01\}/);
     assert.match(entry, /howpublished = \{\\url\{https:\/\/concrete-sangminlee\.github\.io\/blog\/beam\/\}\}/);
-    assert.match(entry, /urldate = \{2026-02-01\}\n\}$/);
+    assert.match(entry, /note = \{Sang Min Lee’s Blog, updated 2026-02-01\}\n\}$/);
+    assert.doesNotMatch(entry, /urldate/, "urldate is the reader's access date");
+    assert.match(bibtex(input), /note = \{Sang Min Lee’s Blog\}\n\}$/);
   });
 
   it("writes a plain reference", () => {
