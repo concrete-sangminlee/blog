@@ -730,6 +730,13 @@ describe("fixture site in a browser", () => {
     assert.ok((await page.evaluate(() => getSelection().toString())).length > 0, "the note's text can be selected");
     await page.mouse.move(2, 5);
     await preview.waitFor({ state: "hidden" });
+    // Tabbing on closes it even when the mouse happens to rest in it.
+    await page.locator(".prose a[data-footnote-ref]").first().focus();
+    await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "visible" });
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "hidden" });
     await page.context().close();
   });
 

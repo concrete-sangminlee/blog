@@ -399,9 +399,6 @@ const readingMinutes = getReadingMinutes(body);
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(() => {
       const box = document.getElementById("fn-preview");
-      // Pressing the mouse in the box takes focus from the number; keep the
-      // box for the click or selection. Its mouseleave hides it later.
-      if (box?.matches(":hover")) return;
       if (box) box.hidden = true;
       document.querySelectorAll('[aria-describedby="fn-preview"]').forEach((a) => a.setAttribute("aria-describedby", "footnote-label"));
     }, 150);
@@ -423,7 +420,9 @@ const readingMinutes = getReadingMinutes(body);
     if (ref?.matches(":focus-visible")) showFootnote(ref);
   });
   document.addEventListener("focusout", (event) => {
-    if (footnoteRef(event)) hideFootnote();
+    // Pressing the mouse in the box takes focus from the number; keep the box
+    // for the click or selection. Its mouseleave hides it later.
+    if (footnoteRef(event) && !document.querySelector("#fn-preview:active")) hideFootnote();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") document.getElementById("fn-preview")?.setAttribute("hidden", "");
