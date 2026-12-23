@@ -104,6 +104,12 @@ describe("new-post", () => {
     assert.deepEqual((await newPost(["단순보 처짐 정리하기"])).files, ["단순보-처짐-정리하기.mdx"]);
   });
 
+  it("points at --slug when the title makes a long address", async () => {
+    const { output, files } = await newPost(["단순보 처짐을 손계산과 코드로 비교하기"]);
+    assert.equal(files.length, 1);
+    assert.match(output, /--slug=영문-주소/);
+  });
+
   it("shows a usage line that works, and creates nothing for a --slug without =", async () => {
     const usage = /사용법: npm run new-post -- "글 제목" \[--slug=영문-주소\]/;
     assert.match((await newPost([])).output, usage);

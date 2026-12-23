@@ -18,9 +18,9 @@ Do not propose or reintroduce any of these:
 
 - `src/lib/` holds framework-free rules shared by the build, `scripts/`, the admin and the unit tests. Change a rule there once rather than copying it.
   - `post-rules.ts`: frontmatter and line rules.
-  - `content-check.ts`: checks that need the real Markdown/MDX parser.
+  - `content-check.ts`: checks that need the real Markdown/MDX parser, including that every `#eq-…`/`#fig-…` link has a target.
   - `markdown/`: rehype and remark plugins.
-  - `anchors.ts`: ids for numbered equations (`eq-…`, given in rehype-prose) and figures (`fig-…`, given in `<Figure>`), the list behind the admin's "번호 링크" menu, and the content check that every `#eq-…`/`#fig-…` link has a target.
+  - `anchors.ts`: ids for numbered equations (`eq-…`, given in rehype-prose) and figures (`fig-…`, given in `<Figure>`), and the list behind the admin's "번호 링크" menu.
   - `citation.ts` (BibTeX and plain citations for `PostCite`) and `archive.ts` (year grouping for `/posts/`), both in `SITE_TIME_ZONE`.
 - `src/data/site.config.ts` is the single source for the site origin, base path, author and repository. `astro.config.ts` and `scripts/check-dist.mjs` read it; do not hardcode the URL elsewhere.
 - `src/admin/` is the browser admin. `main.ts` wires the UI; `autosave.ts` (autosave storage and three-way merge), `preview.ts` (preview transform) and `lines.ts` are pure and unit-tested in `tests/unit/admin-logic.test.ts`. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
