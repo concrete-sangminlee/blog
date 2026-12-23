@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { AxeBuilder } from "@axe-core/playwright";
 import { launchBrowser, serveDist } from "./helpers.mjs";
 
@@ -273,6 +273,11 @@ describe("admin", () => {
   after(async () => {
     await browser?.close();
     await server?.close();
+  });
+
+  // One context per test; left open, their renderers pile up until the run ends.
+  afterEach(async () => {
+    await page?.context().close();
   });
 
   beforeEach(async () => {
