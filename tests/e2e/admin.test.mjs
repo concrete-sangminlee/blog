@@ -108,6 +108,8 @@ let deployMode;
 let deployPolls;
 /** Milliseconds the fake API waits before answering a commit. */
 let putDelay;
+/** Lose the reply to the next commit after applying it: "abort" (connection reset), "502" or null. */
+let loseReply;
 
 /** Git's blob id, as GitHub (and the admin) compute it. */
 const gitBlobSha = (bytes) => createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest("hex");
@@ -184,7 +186,14 @@ async function installFakeGitHub(page) {
     const url = new URL(request.url());
     assert.equal(request.headers()["authorization"], "Bearer test-token");
     if (url.pathname === "/graphql") {
-      return route.fulfill({ json: await graphql(request.postDataJSON()) });
+      const body = request.postDataJSON();
+      const json = await graphql(body);
+      if (loseReply && body.query.includes("createCommitOnBranch")) {
+        const how = loseReply;
+        loseReply = null;
+        return how === "abort" ? route.abort("connectionreset") : route.fulfill({ status: 502, json: { message: "Bad gateway" } });
+      }
+      return route.fulfill({ json });
     }
     if (url.pathname === "/repos/concrete-sangminlee/blog/actions/runs") {
       if (deployMode === "forbidden") {
@@ -211,6 +220,34 @@ async function installFakeGitHub(page) {
     return route.fulfill({ status: 405, json: { message: `unexpected ${request.method()} ${url.pathname}` } });
   });
 }
+
+async function signIn(page) {
+  await page.fill("#token-input", "test-token");
+  await page.click("#login-form button[type=submit]");
+  await page.locator(".post-open").first().waitFor();
+}
+
+/** Every stored autosave of a post ("new": of new posts). */
+function autosaves(page, path) {
+  return page.evaluate(
+    (prefix) =>
+      Object.keys(localStorage)
+        .filter((key) => key === prefix || key.startsWith(`${prefix}#`))
+        .map((key) => JSON.parse(localStorage.getItem(key))),
+    `blog-admin:autosave:${path}`,
+  );
+}
+
+/** Reload (which drops the token), sign in again and open the post up to its restore prompt. */
+async function reopenAfterReload(page) {
+  await page.reload();
+  await signIn(page);
+  await page.locator(".post-open").first().click();
+  await page.locator("#choice-dialog[open]").waitFor();
+}
+
+/** Longer than the editor's autosave delay. */
+const AUTOSAVED = 1000;
 
 async function openPost(page, index = 0) {
   await page.locator(".post-open").nth(index).click();
@@ -245,6 +282,7 @@ describe("admin", () => {
     deployMode = "success";
     deployPolls = 0;
     putDelay = 0;
+    loseReply = null;
     const context = await browser.newContext();
     page = await context.newPage();
     problems = [];
@@ -359,7 +397,7 @@ describe("admin", () => {
     assert.equal(await page.inputValue("#ed-desc"), "다른 곳에서 동시에 고친 경우를 확인하는 설명입니다.");
 
     // Saving now merges: the other device's body change is kept, not reverted.
-    repo.set(`${DIR}/eureka.mdx`, { text: KOREAN_POST.replace("천천히", "느리게").replace("## 현실의 발견", "다른 기기에서 쓴 문단.\n\n## 현실의 발견"), sha: "sha-other" });
+    repo.set(`${DIR}/eureka.mdx`, { text: KOREAN_POST.replace("천천히", "느리게").replace("## 현실의 발견", "다른 기기에서 쓴 문단.\n\n## 현실의 발견"), sha: "sha-other-2" });
     await page.click("#back-btn");
     await page.locator(".post-open").first().click();
     await page.locator("#choice-dialog[open]").waitFor();
@@ -382,7 +420,7 @@ describe("admin", () => {
     await page.locator("#choice-dialog[open]").waitFor();
     await page.click("#choice-later");
     await page.locator("#choice-dialog:not([open])").waitFor({ state: "attached" });
-    assert.ok(await page.evaluate(() => localStorage.getItem("blog-admin:autosave:src/content/blog/eureka.mdx")), "나중에 keeps it");
+    assert.equal((await autosaves(page, `${DIR}/eureka.mdx`)).length, 1, "나중에 keeps it");
 
     repo.set(`${DIR}/eureka.mdx`, { text: `${KOREAN_POST}\n다른 기기에서 쓴 문단.\n`, sha: "sha-other" });
     await page.click("#back-btn");
@@ -650,7 +688,7 @@ describe("admin", () => {
     await page.locator('#editor-status[data-tone="error"]', { hasText: "새로고침" }).waitFor();
     assert.equal(pushes.length, 0);
     assert.equal(await page.locator("#save-btn").isDisabled(), false);
-    assert.ok(await page.evaluate(() => localStorage.getItem("blog-admin:autosave:src/content/blog/eureka.mdx")), "autosaved at once");
+    assert.equal((await autosaves(page, `${DIR}/eureka.mdx`)).length, 1, "autosaved at once");
     problems.length = 0; // the aborted chunk is logged as an error by design
   });
 
@@ -918,5 +956,258 @@ describe("admin", () => {
     await page.locator("#view-login:not([hidden])").waitFor();
     const after = await page.evaluate(() => [sessionStorage.getItem("blog-admin:token"), localStorage.getItem("blog-admin:token")]);
     assert.deepEqual(after, [null, null]);
+  });
+
+  it("never overwrites an autosave left with 나중에, however often", async () => {
+    const start = async (title, body) => {
+      await page.click("#new-btn");
+      await page.locator("#view-editor:not([hidden])").waitFor();
+      for (const _ of await autosaves(page, "new")) {
+        await page.locator("#choice-dialog[open]").waitFor();
+        await page.click("#choice-later");
+      }
+      await page.fill("#ed-title", title);
+      await page.fill("#ed-body", body);
+      await page.waitForTimeout(AUTOSAVED);
+      await page.click("#back-btn");
+      await page.locator("#draft-banner", { hasText: title }).waitFor();
+    };
+    await start("첫째 초안", "첫째 초안의 본문");
+    await start("둘째 초안", "둘째 초안의 본문");
+    await start("셋째 초안", "셋째 초안의 본문");
+    assert.match(await page.locator("#draft-banner").textContent(), /외 2개/);
+
+    // Newest first; throwing one away leaves the others.
+    await page.click("#new-btn");
+    const message = page.locator("#choice-message");
+    await message.filter({ hasText: "3개 중 1번째: “셋째 초안”" }).waitFor();
+    await page.click("#choice-discard");
+    await message.filter({ hasText: "3개 중 2번째: “둘째 초안”" }).waitFor();
+    await page.click("#choice-later");
+    await message.filter({ hasText: "3개 중 3번째: “첫째 초안”" }).waitFor();
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "불러왔습니다" }).waitFor();
+    assert.equal((await page.inputValue("#ed-body")).trim(), "첫째 초안의 본문");
+    assert.deepEqual((await autosaves(page, "new")).map((a) => /본문/.test(a.text) && a.text.match(/(.째) 초안의/)[1]).sort(), ["둘째", "첫째"]);
+  });
+
+  it("still offers an autosave left with 나중에 after another edit was saved, and drops it with the post", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", `${await page.inputValue("#ed-body")}\n\n아직 저장하지 않은 문단.`);
+    await page.waitForTimeout(AUTOSAVED);
+    await reopenAfterReload(page);
+    await page.click("#choice-later");
+    await page.fill("#ed-desc", "나중에를 고른 뒤 설명만 고쳐서 저장하는 경우입니다.");
+    await page.fill("#ed-slug", "eureka-moment"); // the autosave follows a rename
+    await page.waitForTimeout(AUTOSAVED);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    await page.click("#back-btn");
+    await page.locator(".badge", { hasText: "자동 저장본" }).waitFor();
+    await page.locator(".post-open").first().click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "합쳐 불러왔습니다" }).waitFor();
+    assert.match(await page.inputValue("#ed-body"), /아직 저장하지 않은 문단/);
+    assert.equal(await page.inputValue("#ed-desc"), "나중에를 고른 뒤 설명만 고쳐서 저장하는 경우입니다.");
+    assert.equal(await page.inputValue("#ed-slug"), "eureka-moment", "the old address does not come back");
+
+    page.__promptAnswer = await page.inputValue("#ed-title");
+    await page.click("#delete-btn");
+    await page.locator("#list-status", { hasText: "삭제했습니다" }).waitFor();
+    assert.deepEqual(await autosaves(page, `${DIR}/eureka-moment.mdx`), []);
+  });
+
+  it("keeps two tabs' new posts apart", async () => {
+    const other = await page.context().newPage();
+    await other.route("https://cdn.jsdelivr.net/**", (route) => route.fulfill({ status: 200, contentType: "text/css", body: "" }));
+    await installFakeGitHub(other);
+    await other.goto(`${server.origin}/blog/admin/`);
+    await signIn(other);
+    for (const tab of [page, other]) {
+      await tab.click("#new-btn");
+      await tab.locator("#view-editor:not([hidden])").waitFor();
+    }
+    await page.fill("#ed-body", "첫 탭의 본문");
+    await other.fill("#ed-body", "다른 탭의 본문");
+    await page.waitForTimeout(AUTOSAVED);
+    const bodies = async () => (await autosaves(page, "new")).map((a) => a.text.trim().split("\n").at(-1)).sort();
+    assert.deepEqual(await bodies(), ["다른 탭의 본문", "첫 탭의 본문"]);
+
+    // A third session throwing both away can't take them from tabs still editing.
+    const third = await page.context().newPage();
+    await third.goto(`${server.origin}/blog/admin/`);
+    await third.evaluate(() => localStorage.clear());
+    await page.waitForTimeout(300);
+    assert.deepEqual(await bodies(), ["다른 탭의 본문", "첫 탭의 본문"]);
+    await third.close();
+    await other.close();
+  });
+
+  it("keeps asking about a two-sided body conflict after a reload", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", `${await page.inputValue("#ed-body")}\n\n이 기기에서 쓴 문단.`);
+    await page.waitForTimeout(AUTOSAVED);
+    const theirs = `${KOREAN_POST}\n다른 기기에서 쓴 문단.\n`;
+    repo.set(`${DIR}/eureka.mdx`, { text: theirs, sha: "sha-other" });
+    const warning = page.locator("#editor-status", { hasText: "GitHub의 본문도 그사이 바뀌었습니다" });
+    for (const remote of [theirs, theirs, theirs.replace("천천히", "느리게")]) {
+      repo.set(`${DIR}/eureka.mdx`, { text: remote, sha: gitBlobSha(Buffer.from(remote)) });
+      await reopenAfterReload(page);
+      await page.click("#choice-restore");
+      await warning.waitFor();
+      await page.waitForTimeout(AUTOSAVED);
+    }
+    page.__dialogs.length = 0;
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.ok(page.__dialogs.some((m) => m.includes("GitHub의 본문이 그사이 바뀌었습니다")), "the overwrite is confirmed");
+  });
+
+  it("restores a removed cover image as removed", async () => {
+    await openPost(page);
+    await page.fill("#ed-image-url", "");
+    await page.fill("#ed-image-alt", "");
+    await page.waitForTimeout(AUTOSAVED);
+    await reopenAfterReload(page);
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "불러왔습니다" }).waitFor();
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.doesNotMatch(commits[0].text, /^image:/m);
+    assert.match(commits[0].text, /^series: "발견 시리즈"$/m, "unknown keys kept");
+  });
+
+  it("treats a changed draft address as an unsaved change and restores it", async () => {
+    await openPost(page);
+    await page.fill("#ed-slug", "eureka-moment");
+    assert.match(await page.title(), /^● /);
+    page.__dialogs.length = 0;
+    await page.click("#back-btn"); // at once: leaving writes the autosave itself
+    assert.ok(page.__dialogs.some((m) => m.includes("저장하지 않은 변경 사항")));
+    await page.locator(".badge", { hasText: "자동 저장본" }).waitFor();
+    await reopenAfterReload(page);
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "불러왔습니다" }).waitFor();
+    assert.equal(await page.inputValue("#ed-slug"), "eureka-moment");
+  });
+
+  it("drops the autosave when the edit is undone", async () => {
+    await openPost(page);
+    const desc = await page.inputValue("#ed-desc");
+    await page.fill("#ed-desc", "잠깐 고쳤다가 되돌리는 설명입니다.");
+    await page.waitForTimeout(AUTOSAVED);
+    assert.equal((await autosaves(page, `${DIR}/eureka.mdx`)).length, 1);
+    await page.fill("#ed-desc", desc);
+    await page.waitForTimeout(AUTOSAVED);
+    assert.deepEqual(await autosaves(page, `${DIR}/eureka.mdx`), []);
+  });
+
+  it("says so when the browser can't store the autosave", async () => {
+    await openPost(page);
+    await page.fill("#ed-desc", "저장 공간이 가득 차기 전에 고친 설명입니다.");
+    await page.waitForTimeout(AUTOSAVED);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+    });
+    await page.fill("#ed-desc", "저장 공간이 가득 찬 뒤에 고친 설명입니다.");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "자동 저장하지 못했습니다" }).waitFor();
+    assert.match((await autosaves(page, `${DIR}/eureka.mdx`))[0].text, /가득 차기 전/, "the last stored text survives");
+    page.__dialogs.length = 0;
+    await page.click("#back-btn");
+    assert.match(page.__dialogs[0], /나가면 사라집니다/);
+  });
+
+  for (const how of ["abort", "502"]) {
+    it(`recognises its own commit when the reply is lost (${how})`, async () => {
+      await page.click("#new-btn");
+      await page.locator("#view-editor:not([hidden])").waitFor();
+      await page.fill("#ed-title", "응답을 잃은 글");
+      await page.fill("#ed-desc", "커밋은 되었지만 응답을 받지 못한 경우를 확인합니다.");
+      await page.fill("#ed-tags", "테스트");
+      await page.fill("#ed-body", "초안 본문입니다.");
+      loseReply = how;
+      await page.click("#save-btn");
+      await page.locator('#editor-status[data-tone="success"]').waitFor();
+      assert.equal(pushes.length, 1);
+      await page.click("#back-btn");
+      await page.locator(".post-open", { hasText: "응답을 잃은 글" }).waitFor();
+      assert.equal(await page.locator("#draft-banner").isVisible(), false);
+      problems.length = 0;
+    });
+  }
+
+  it("continues from a commit it could only confirm at the next save", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "처음 저장한 본문.");
+    // Offline from the lost reply on, reads included.
+    let offline = false;
+    await page.route("https://api.github.com/graphql", async (route) => {
+      if (offline) return route.abort("internetdisconnected");
+      if ((route.request().postData() ?? "").includes("createCommitOnBranch")) offline = loseReply !== null;
+      await route.fallback();
+    });
+    loseReply = "abort";
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]').waitFor();
+    assert.equal(pushes.length, 1);
+    offline = false;
+    await page.fill("#ed-body", "처음 저장한 본문. 그 뒤에 이어 쓴 문장.");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 2);
+    assert.match(repo.get(`${DIR}/eureka.mdx`).text, /이어 쓴 문장/);
+    assert.deepEqual(await autosaves(page, `${DIR}/eureka.mdx`), []);
+  });
+
+  it("republishes a draft that carries an old updatedDate", async () => {
+    const long = ["## 하나", "가".repeat(400), "## 둘", "나".repeat(400), "## 셋", "다".repeat(200)].join("\n\n");
+    repo.set(`${DIR}/eureka.mdx`, {
+      text: KOREAN_POST.replace("tags:", "updatedDate: 2026-05-01T18:00:00+09:00\ntags:").replace(/영화 속[\s\S]*$/, `${long}\n`),
+      sha: "sha-old",
+    });
+    await openPost(page);
+    await page.check("#ed-verified");
+    await page.uncheck("#ed-draft");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 1);
+    assert.doesNotMatch(commits[0].text, /^updatedDate:/m);
+  });
+
+  it("previews $$ the way the build reads it", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "본문 $$E = mc^2$$ 안의 식.\n\n$$E = mc^2$$\n\n문단 바로 뒤\n$$\nx^2\n$$\n");
+    await page.click("#preview-btn");
+    const frame = page.frameLocator("#preview-frame");
+    await frame.locator(".katex").first().waitFor();
+    assert.equal(await frame.locator(".katex").count(), 3);
+    assert.equal(await frame.locator(".math-display").count(), 1, "only the fenced formula is a display");
+  });
+
+  it("doesn't insert an image into a post opened while it was processed", async () => {
+    await openPost(page);
+    await page.evaluate(() => {
+      const decode = window.createImageBitmap;
+      window.createImageBitmap = async (...args) => {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return decode(...args);
+      };
+    });
+    await page.setInputFiles("#image-input", { name: "slow.png", mimeType: "image/png", buffer: makePng(60, 30) });
+    await page.locator("#editor-status", { hasText: "처리 중" }).waitFor();
+    await page.click("#back-btn");
+    await page.click("#new-btn");
+    await page.locator("#view-editor:not([hidden])").waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(await page.inputValue("#ed-body"), "");
+    assert.equal(await page.locator("#editor-status").textContent(), "");
+  });
+
+  it("says nothing matched, not that there are no posts, when a filter is empty", async () => {
+    await page.click('[data-filter="live"]');
+    assert.equal(await page.locator(".empty").textContent(), "찾는 글이 없습니다.");
   });
 });

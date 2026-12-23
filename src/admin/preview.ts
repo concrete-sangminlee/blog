@@ -3,6 +3,7 @@
  * renders. Framework-free so it is unit-tested in Node.
  */
 
+import type { TokenizerAndRendererExtension } from "marked";
 import { equationId, figureId, plainTag, TEX_TAG } from "../lib/anchors.ts";
 
 /** A display formula with the ids the build gives its `\tag{…}` numbers, so links to them work. */
@@ -12,6 +13,42 @@ export function displayMath(tex: string, html: string): string {
     .filter((id) => id !== null);
   const [first, ...rest] = ids;
   return `<div class="math-display"${first ? ` id="${first}"` : ""}>${rest.map((id) => `<span id="${id}"></span>`).join("")}${html}</div>`;
+}
+
+/**
+ * `$…$` and `$$…$$` for marked, read the way the build (remark-math) reads
+ * them: a display formula has its `$$` on lines of their own, text after
+ * the opening `$$` is dropped, and `$$…$$` within a line is inline.
+ */
+export function mathExtensions(render: (tex: string, displayMode: boolean) => string): TokenizerAndRendererExtension[] {
+  return [
+    {
+      name: "mathBlock",
+      level: "block",
+      start: (src) => {
+        const at = src.search(/\n {0,3}\$\$[^$\n]*\n/);
+        return at < 0 ? undefined : at;
+      },
+      tokenizer(src) {
+        const match = /^ {0,3}(\${2,})[^$\n]*\n(?:([\s\S]*?)\n)?? {0,3}\1\$*[ \t]*(?:\n|$)/.exec(src);
+        return match ? { type: "mathBlock", raw: match[0], text: match[2] ?? "" } : undefined;
+      },
+      renderer: (token) => displayMath(String(token["text"]), render(String(token["text"]), true)),
+    },
+    {
+      name: "mathInline",
+      level: "inline",
+      start: (src) => {
+        const at = src.indexOf("$");
+        return at < 0 ? undefined : at;
+      },
+      tokenizer(src) {
+        const match = /^\$\$(?!\$)([^$\n]+)\$\$(?!\$)/.exec(src) ?? /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/.exec(src);
+        return match ? { type: "mathInline", raw: match[0], text: match[1] ?? "" } : undefined;
+      },
+      renderer: (token) => render(String(token["text"]), false),
+    },
+  ];
 }
 
 /**
@@ -41,10 +78,18 @@ export const PREVIEW_STYLE = `
   .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}
   .fn-ref a{font-size:.75em;text-decoration:none}.footnotes{margin-top:3rem;padding-top:1rem;border-top:1px solid #1a1a1e;font-size:.9rem;color:#9b968f}.footnotes h2{font-size:.75rem;border:0;margin-top:0}`;
 
+/** What is rewritten outside code blocks. A code span comes first, so whatever it holds is left alone; it can't cross a blank line. */
+const INLINE_CODE = /(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/;
+const ATTRS = /(?:"[^"]*"|'[^']*'|[^>"'])*?/;
+const REWRITES = new RegExp(
+  `${INLINE_CODE.source}|<Callout\\b(?<callout>${ATTRS.source})>|(?<end></Callout>)|<Figure\\b(?<figure>${ATTRS.source})/>|\\[\\^(?<note>[^\\]\\s]+)\\](?!:)`,
+  "g",
+);
+
 /**
  * Approximate the build for the preview: MDX imports dropped, <Callout> and
- * <Figure> rewritten, footnotes collected. Code blocks are left exactly as
- * written (an "import numpy" line inside a fence is code, not MDX).
+ * <Figure> rewritten, footnotes collected. Code is left exactly as written
+ * (an "import numpy" line inside a fence is code, not MDX).
  */
 export function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
   const attr = (attrs: string, name: string) => {
@@ -54,45 +99,59 @@ export function previewSource(markdown: string): { markdown: string; footnotes: 
   const escapeAttr = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
   const definitions = new Map<string, string>();
   const order: string[] = [];
+
+  // Runs of lines inside and outside code blocks. Definitions are collected
+  // first: a reference without one stays literal, as on the site.
+  const runs: { code: boolean; lines: string[] }[] = [];
+  const add = (code: boolean, line: string) => {
+    const last = runs.at(-1);
+    if (last?.code === code) last.lines.push(line);
+    else runs.push({ code, lines: [line] });
+  };
   let fence: string | null = null;
-  const out: string[] = [];
   for (const line of markdown.split("\n")) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
-      out.push(line);
+      add(true, line);
       continue;
     }
     if (marker) {
       fence = marker;
-      out.push(line);
+      add(true, line);
       continue;
     }
     if (/^(?:import|export)\s/.test(line)) continue;
-    const definition = /^\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
+    const definition = /^ {0,3}\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
     if (definition?.[1]) {
-      definitions.set(definition[1], definition[2] ?? "");
+      definitions.set(definition[1].toLowerCase(), definition[2] ?? "");
       continue;
     }
-    out.push(
-      line
-        .replace(/<Callout\b([^>]*)>/g, (_, attrs: string) => {
-          const type = attr(attrs, "type") || "note";
-          const title = attr(attrs, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
-          return `<div class="callout callout-${escapeAttr(type)}"><strong>${escapeAttr(title)}</strong>\n\n`;
-        })
-        .replace(/<\/Callout>/g, "\n\n</div>")
-        .replace(/<Figure\b([^>]*?)\/>/g, (_, attrs: string) =>
-          `<figure${figureId(attr(attrs, "caption")) ? ` id="${figureId(attr(attrs, "caption"))}"` : ""}><img src="${escapeAttr(attr(attrs, "src"))}" alt="${escapeAttr(attr(attrs, "alt"))}"><figcaption>${escapeAttr(attr(attrs, "caption"))}</figcaption></figure>`,
-        )
-        // Footnote references become numbered superscripts, as on the site.
-        .replace(/\[\^([^\]\s]+)\](?!:)/g, (_match, label: string) => {
-          if (!order.includes(label)) order.push(label);
-          const n = order.indexOf(label) + 1;
-          return `<sup class="fn-ref"><a href="#fn-${n}">${n}</a></sup>`;
-        }),
-    );
+    add(false, line);
   }
-  const footnotes = order.filter((label) => definitions.has(label)).map((label) => ({ label, text: definitions.get(label) ?? "" }));
-  return { markdown: out.join("\n"), footnotes };
+
+  // Whole runs, not lines: a component may be written over several lines.
+  const rewrite = (prose: string) =>
+    prose.replace(REWRITES, (match: string, ...args: unknown[]) => {
+      const { callout, end, figure, note } = args.at(-1) as Record<string, string | undefined>;
+      if (callout !== undefined) {
+        const type = attr(callout, "type") || "note";
+        const title = attr(callout, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
+        return `<div class="callout callout-${escapeAttr(type)}"><strong>${escapeAttr(title)}</strong>\n\n`;
+      }
+      if (end) return "\n\n</div>";
+      if (figure !== undefined) {
+        const caption = attr(figure, "caption");
+        const id = figureId(caption);
+        return `<figure${id ? ` id="${id}"` : ""}><img src="${escapeAttr(attr(figure, "src"))}" alt="${escapeAttr(attr(figure, "alt"))}"><figcaption>${escapeAttr(caption)}</figcaption></figure>`;
+      }
+      const label = note?.toLowerCase();
+      if (label === undefined || !definitions.has(label)) return match;
+      // Footnote references become numbered superscripts, as on the site.
+      if (!order.includes(label)) order.push(label);
+      const n = order.indexOf(label) + 1;
+      return `<sup class="fn-ref"><a href="#fn-${n}">${n}</a></sup>`;
+    });
+  const out = runs.map(({ code, lines }) => (code ? lines.join("\n") : rewrite(lines.join("\n"))));
+  return { markdown: out.join("\n"), footnotes: order.map((label) => ({ label, text: definitions.get(label) ?? "" })) };
 }
