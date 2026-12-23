@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { extractExternalLinks } from "../../src/lib/links.ts";
+import { checkSiteLinks, extractExternalLinks, PAGE_IDS } from "../../src/lib/links.ts";
 
 describe("extractExternalLinks", () => {
   it("finds links in every syntax, once each, with line numbers", () => {
@@ -35,5 +36,49 @@ describe("extractExternalLinks with parentheses", () => {
       "https://en.wikipedia.org/wiki/Truss_(disambiguation)",
       "https://example.com/a",
     ]);
+  });
+});
+
+describe("checkSiteLinks", () => {
+  const link = (path: string, hash = "") => [{ path, hash, line: 3 }];
+  const site = {
+    posts: new Map([["beam", new Set(["결과"])], ["other", null]]),
+    hasFile: (path: string) => path === "images/a.png",
+  };
+
+  it("accepts the site's pages, published posts, their sections and files", () => {
+    for (const [path, hash] of [
+      ["", ""],
+      ["posts/", ""],
+      ["beam/", ""],
+      ["beam/", encodeURIComponent("결과")],
+      ["beam/", "comments"],
+      ["other/", "모르는-절"],
+      ["images/a.png", ""],
+      ["og/index.png", ""],
+      ["og/beam.png", ""],
+    ] as const) {
+      assert.deepEqual(checkSiteLinks(link(path, hash), site), [], `${path}#${hash}`);
+    }
+  });
+
+  it("reports missing posts, sections and files; a draft only gets warnings", () => {
+    for (const [path, hash] of [["none/", ""], ["beam/", "없는-절"], ["images/none.png", ""], ["og/none.png", ""]] as const) {
+      const [finding] = checkSiteLinks(link(path, hash), site);
+      assert.equal(`${finding?.severity}:${finding?.rule}:${finding?.line}`, "error:broken-link:3", path);
+    }
+    assert.equal(checkSiteLinks(link("none/"), { ...site, draft: true })[0]?.severity, "warning");
+  });
+});
+
+describe("PAGE_IDS", () => {
+  it("lists every id the layouts and components around a post write", () => {
+    const root = new URL("../../src/", import.meta.url);
+    for (const dir of ["components/", "layouts/"]) {
+      for (const name of readdirSync(new URL(dir, root)).filter((file) => file.endsWith(".astro"))) {
+        const source = readFileSync(new URL(dir + name, root), "utf8");
+        for (const [, id = ""] of source.matchAll(/\sid="([^"]+)"/g)) assert.ok(PAGE_IDS.has(id), `${dir}${name}: ${id}`);
+      }
+    }
   });
 });

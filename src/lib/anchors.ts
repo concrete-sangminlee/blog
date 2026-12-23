@@ -12,6 +12,8 @@ const UNSAFE = /[^\p{L}\p{N}._-]/gu;
 
 function clean(label: string): string {
   return label
+    // TeX's "3.1--2" is drawn with an en dash; both must give one id.
+    .replace(/-{2,3}|[–—]/g, "-")
     .trim()
     .replace(/^[([]\s*|\s*[)\]]$/g, "")
     .trim()
@@ -45,7 +47,7 @@ export const TEX_TAG = /\\tag\*?\s*\{([^{}]*)\}/g;
 
 /** True for a tag whose TeX is plain text, so its id is the same before and after KaTeX. */
 export function plainTag(label: string): boolean {
-  return /^[\p{L}\p{N}.\-\s]+$/u.test(label);
+  return /^[\p{L}\p{N}.\-–\s]+$/u.test(label);
 }
 
 /** A numbered equation or figure a post can link to. */
@@ -57,7 +59,7 @@ export interface NumberedTarget {
   hint: string;
 }
 
-const FIGURE_CAPTION = /<Figure\b(?:"[^"]*"|'[^']*'|[^>"'])*?\scaption=(?:"([^"]*)"|'([^']*)')/g;
+const FIGURE_CAPTION = /<Figure\b(?:"[^"]*"|'[^']*'|[^>"'])*?\scaption=(?:\{\s*)?(?:"([^"]*)"|'([^']*)')/g;
 
 /** The body's numbered equations and figures in reading order (code skipped), for the admin's link menu. */
 export function numberedTargets(body: string): NumberedTarget[] {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { checkContent } from "../../src/lib/content-check.ts";
+import { checkContent, inspectContent } from "../../src/lib/content-check.ts";
 
 const rules = async (body: string, mdx = false) => (await checkContent(body, { mdx })).map((f) => `${f.severity}:${f.rule}`);
 
@@ -89,14 +89,14 @@ describe("checkContent: what readers would see literally", () => {
     assert.deepEqual(await rules("제목\n===\n"), ["error:h1"]);
     assert.deepEqual(await rules("[목록][l]\n\n[l]: /posts/"), ["error:base-path"]);
     assert.deepEqual(await rules("[목록][l]\n\n[l]: /blog/posts/"), []);
-    assert.deepEqual(await rules('<img src="/blog/images/a.png" width="300">'), ["error:image-alt"]);
+    assert.deepEqual(await rules('<img src="/blog/images/a.png" width="300" height="200">'), ["error:image-alt"]);
   });
 });
 
 describe("checkContent: active HTML (posts share an origin with the admin)", () => {
   it("rejects script, handlers, javascript: URLs and same-site frames", async () => {
     assert.deepEqual(await rules("<script>alert(1)</script>"), ["error:active-html"]);
-    assert.deepEqual(await rules('<img src="x" alt="a" onerror="alert(1)">'), ["error:active-html"]);
+    assert.deepEqual(await rules('<img src="x" alt="a" onerror="alert(1)">'), ["error:active-html", "error:relative-url"]);
     assert.deepEqual(await rules("[클릭](javascript:alert(1))"), ["error:active-html"]);
     assert.deepEqual(await rules('<iframe src="/blog/admin/"></iframe>'), ["error:active-html"]);
     assert.deepEqual(await rules("<script>{`alert(1)`}</script>", true), ["error:active-html", "error:mdx-expression"]);
@@ -125,5 +125,228 @@ describe("checkContent: numbered equations and figures", () => {
 
   it("doesn't guess ids for tags written in TeX", async () => {
     assert.deepEqual(await rules("$$\nx \\tag{$\\ast$}\n$$\n\n[식](#eq-whatever)"), []);
+  });
+});
+
+describe("checkContent: active HTML that hides from a text search", () => {
+  const code = "document.title='x'";
+
+  it("reads .md HTML as a browser does", async () => {
+    for (const body of [
+      `[글][x]\n\n[x]: javascript:void(${code})`,
+      '<iframe title="t" srcdoc="&lt;script&gt;1&lt;/script&gt;"></iframe>',
+      `<img alt="a > b" src="https://example.com/x.png" onerror="${code}">`,
+      `<a href="java&#115;cript:void(${code})">글</a>`,
+      `<a href="java\tscript:void(${code})">글</a>`,
+      '<svg><a xlink:href="javascript:1"><text>a</text></a></svg>',
+      '<template shadowrootmode="open"><b onclick="1">a</b></template>',
+      '<svg><a><animate attributeName="href" to="javascript:1"></animate><text>a</text></a></svg>',
+    ]) {
+      assert.deepEqual(await rules(body), ["error:active-html"], body);
+    }
+  });
+
+  it("checks {…} values, spreads and raw-HTML props in .mdx", async () => {
+    for (const body of [
+      '<iframe title="t" srcdoc="<script>1</script>"></iframe>',
+      `<a href={"javascript:void(${code})"}>글</a>`,
+      '<a href={"java" + "script:1"}>글</a>',
+      '<img alt="a" src="https://example.com/x.png" {...{onerror: "1"}} />',
+      '<div set:html="<img>" />',
+      '<iframe title="t" src={"/blog/admin/"}></iframe>',
+    ]) {
+      assert.deepEqual(await rules(body, true), ["error:active-html"], body);
+    }
+  });
+
+  it("rejects frames of this site however the address is written", async () => {
+    for (const mdx of [false, true]) {
+      for (const src of ["https://concrete-sangminlee.github.io/blog/admin/", "https:/blog/admin/", "http://example.com/"]) {
+        assert.ok((await rules(`<iframe src="${src}"></iframe>`, mdx)).includes("error:active-html"), src);
+      }
+    }
+    assert.deepEqual(await rules('<iframe src="https://a.com/"></iframe><iframe src="/blog/admin/"></iframe>'), ["error:active-html"]);
+  });
+
+  it("leaves harmless lookalikes alone", async () => {
+    assert.deepEqual(await rules("![그림][i]\n\n[i]: <data:image/png;base64,AA==>"), []);
+    assert.deepEqual(await rules('<span title="javascript: 이야기">스코프</span>'), []);
+    for (const body of [
+      '<Callout title="JavaScript: 클로저">\n본문\n</Callout>',
+      '<iframe title="t" style={{border: 0}} src={"https://www.youtube.com/embed/x"}></iframe>',
+      '<img src="https://example.com/a.png" alt="보" width={600} />',
+    ]) {
+      assert.deepEqual(await rules(body, true), [], body);
+    }
+  });
+});
+
+describe("checkContent: what stops the build", () => {
+  it("rejects import/export lines in .mdx, but not in code or .md", async () => {
+    for (const line of ['import numpy from "numpy"', "export const a = 1"]) {
+      assert.deepEqual(await rules(line, true), ["error:mdx-expression"]);
+      assert.deepEqual(await rules(`\`\`\`js\n${line}\n\`\`\``, true), []);
+      assert.deepEqual(await rules(line), []);
+    }
+  });
+
+  it("rejects {…} attributes that read a variable the post can't have", async () => {
+    assert.deepEqual(await rules('<Figure src={img} alt="보" />', true), ["error:mdx-expression"]);
+    assert.deepEqual(await rules('<Figure src="/blog/og/index.png" alt="보" width={600 * 2} height={630} />', true), []);
+  });
+
+  it("rejects relative Markdown images, in drafts too", async () => {
+    for (const src of ["beam.png", "./beam.png", "images/beam.png"]) {
+      assert.deepEqual((await checkContent(`![보](${src})`, { draft: true })).map((f) => `${f.severity}:${f.rule}`), ["error:relative-url"], src);
+    }
+    assert.deepEqual(await rules("![보](/blog/images/100%.png)"), ["error:image-url"]);
+    assert.deepEqual(await rules("![보](/blog/images/a.png) ![보](https://example.com/a.png) ![보](</blog/images/한글 이름.png>)"), []);
+  });
+
+  it("checks ```math fences, which the build draws as formulas", async () => {
+    assert.deepEqual(await rules("```math\n\\frac{a\n```"), ["error:tex"]);
+    assert.deepEqual(await rules("```math\nx \\tag{9}\n```\n\n[식](#eq-9)"), []);
+  });
+});
+
+describe("checkContent: content that would silently disappear", () => {
+  it("reports TeX on the opening $$ line", async () => {
+    for (const body of ["$$ a = b\n+ c\n$$", "$$a = b\n$$"]) assert.deepEqual(await rules(body), ["error:tex"], body);
+    for (const body of ["$$\na\n$$", "$$E = mc^2$$"]) assert.deepEqual(await rules(body), [], body);
+  });
+
+  it("reports | inside a table's math", async () => {
+    const table = (row: string) => `| 기호 | 뜻 | 비고 |\n|---|---|---|\n${row}`;
+    for (const row of ["| $|x|$ | 절댓값 |", "| $a$ | $P(A|B)$ |", "$|x|$ | 뜻"]) {
+      const [finding, ...rest] = await checkContent(table(row));
+      assert.equal(`${finding?.severity}:${finding?.rule}:${finding?.line}`, "error:table-math:3", row);
+      assert.deepEqual(rest, []);
+    }
+    for (const row of ["| $a$ | $b$ | c |", "| 보 | $5 | $6 |", "|$5|$6|", "| $P(A\\|B)$ | a |", "| $\\lvert x \\rvert$ | $P(A \\mid B)$ |"]) {
+      assert.deepEqual(await rules(table(row)), [], row);
+    }
+  });
+});
+
+describe("checkContent: tables", () => {
+  const table = (row: string, header = "| 항목 | 값 |") => `${header}\n|---|---|\n${row}`;
+
+  it("doesn't take currency signs in two cells for a formula", async () => {
+    assert.deepEqual(await rules(table("| 5 | 3 |", "| 비용($) | 절감($) |")), []);
+    for (const row of ["| 가격(US$) | 가격(A$) |", "| $5 | 3$ |", "| $1,200 | 1,300$ |", "| 원/$ | 엔/$ |", "| $5/m² | 총 7$ |"]) {
+      assert.deepEqual(await rules(table(row)), [], row);
+    }
+  });
+
+  it("finds a formula with | next to text, spaces or \\text", async () => {
+    for (const row of ["| 최대 $|M|$ |", "| $P(A | B)$ |", "| $\\text{최대}|M|$ |", "| ($|x|$) |"]) {
+      assert.deepEqual(await rules(table(row)), ["error:table-math"], row);
+    }
+  });
+
+  it("reports cells the page would drop and tables that aren't tables", async () => {
+    assert.deepEqual(await rules(table("| `a|b` | 또는 |")), ["error:table-cells"]);
+    assert.deepEqual(await rules(table("| 하나 | 둘 | |\n| `a\\|b` | 또는 |\n| 하나 |")), []);
+    assert.deepEqual(await rules(table("| 1 | 2 |", "| $|V|$ | 뜻 |")), ["error:table-cells"]);
+    assert.deepEqual((await checkContent(table("| 1 | 2 | 3 |"), { draft: true })).map((f) => f.severity), ["warning"]);
+  });
+});
+
+describe("checkContent: links and images check:dist would reject", () => {
+  it("knows the ids headings get", async () => {
+    for (const mdx of [false, true]) {
+      for (const [heading, id] of [
+        ["## 결과 비교", "결과-비교"],
+        ["## 같은 제목\n\n## 같은 제목", "같은-제목-1"],
+        ["## 강성 $K$ 와 H<sub>2</sub>O", "강성-k-와-h2o"],
+        ["## `solve()` 사용법: 정리", "solve-사용법-정리"],
+        ["제목 밑줄\n---", "제목-밑줄"],
+        ["<details>\n\n### 안쪽 절\n\n</details>", "안쪽-절"],
+      ] as const) {
+        assert.deepEqual(await rules(`${heading}\n\n[절](#${id})`, mdx), [], heading);
+      }
+    }
+  });
+
+  it("reports links to a section the post doesn't have", async () => {
+    assert.deepEqual(await rules("[없는 절](#없는-절)"), ["error:anchor"]);
+    assert.deepEqual(await rules("[맨 위](#) [댓글](#comments) 본문[^a]\n\n[^a]: 각주"), []);
+    const [finding] = await checkContent("## Beam Theory\n\n[절](#Beam-Theory)");
+    assert.match(finding?.message ?? "", /#beam-theory로 고치세요/);
+  });
+
+  it("reports addresses that don't lead to a page", async () => {
+    for (const [url, rule] of [
+      ["/blog", "trailing-slash"],
+      ["/blog/posts", "trailing-slash"],
+      ["https://concrete-sangminlee.github.io/blog/posts", "trailing-slash"],
+      ["docs.astro.build", "relative-url"],
+      ["./other/", "relative-url"],
+      ["https://", "url"],
+    ] as const) {
+      assert.deepEqual(await rules(`[글](${url})`), [`error:${rule}`], url);
+    }
+    assert.deepEqual(await rules('<a href="/blog/posts">글</a>'), ["error:trailing-slash"]);
+    for (const url of ["/blog/", "../about/", "/blog/files/a.pdf", "mailto:a@example.com", "https://concrete-sangminlee.github.io/"]) {
+      assert.deepEqual(await rules(`[글](${url})`), [], url);
+    }
+  });
+
+  it("requires both sizes on an <img> of a local image", async () => {
+    for (const mdx of [false, true]) {
+      assert.deepEqual(await rules('<img src="/blog/images/a.png" alt="보" />', mdx), ["error:image-size"]);
+      assert.deepEqual(await rules('<img src="/blog/images/a.png" alt="보" width="400" />', mdx), ["error:image-size"]);
+      assert.deepEqual(await rules('<img src="/blog/images/a.png" alt="보" width="400" height="300" />', mdx), []);
+      assert.deepEqual(await rules('<img src="https://example.com/a.png" alt="보" />', mdx), []);
+    }
+    assert.deepEqual(await rules('<img src="/blog/images/a.png" alt="보" width={400} height={300} />', true), []);
+  });
+
+  it("reports ids used twice, by the post or by the page around it", async () => {
+    assert.deepEqual(await rules("## Comments"), ["error:anchor"]);
+    assert.deepEqual(await rules('## 결과\n\n<div id="결과">a</div>'), ["error:anchor"]);
+  });
+
+  it("finds every way to write a second h1", async () => {
+    for (const body of ["<h1>제목</h1>", "> # 제목", "- # 제목", "#"]) assert.deepEqual(await rules(body), ["error:h1"], body);
+  });
+
+  it("only warns in a draft, which isn't built", async () => {
+    const body = '[절](#나중에-쓸-절) [글](/blog/posts)\n\n<img src="/blog/images/a.png" alt="보">';
+    const found = await checkContent(body, { draft: true });
+    assert.deepEqual(found.map((f) => `${f.severity}:${f.rule}`).sort(), ["warning:anchor", "warning:image-size", "warning:trailing-slash"]);
+  });
+
+  it("lets a draft keep every link except the image address that breaks its build", async () => {
+    const body = '[글](나중에) [다른](https://concrete-sangminlee.github.io/x/)\n\n<img src="a.png" alt="보">\n\n![보](b.png)';
+    const found = await checkContent(body, { draft: true });
+    assert.deepEqual(found.map((f) => `${f.severity}:${f.line}`), ["warning:1", "warning:1", "warning:3", "error:5"]);
+  });
+
+  it("doesn't count an id on a component, which the page never gets", async () => {
+    assert.deepEqual(await rules('<Figure id="beam" src="/blog/og/index.png" alt="보" />\n\n[보](#beam)', true), ["error:anchor"]);
+  });
+
+  it("gives no id list when some ids can't be known", async () => {
+    assert.equal((await inspectContent("$$\nx \\tag{$\\ast$}\n$$")).ids, null);
+    assert.equal((await inspectContent("a {", { mdx: true })).ids, null);
+  });
+
+  it("lists links to other pages and the post's own ids", async () => {
+    const report = await inspectContent("## 절\n\n[글](/blog/한글-글/#결과) ![그림](/blog/images/a.png) [외부](https://example.com/)", { lineOffset: 5 });
+    assert.deepEqual(report.links.map(({ path, line }) => [path, line]), [["한글-글/", 8], ["images/a.png", 8]]);
+    assert.deepEqual([...(report.ids ?? [])], ["절"]);
+  });
+});
+
+describe("checkContent: number links", () => {
+  it("reads captions and tags the way the build does", async () => {
+    for (const caption of ['{"그림 1. 처짐"}', "{`그림 1. 처짐`}"]) {
+      assert.deepEqual(await rules(`<Figure src="/blog/og/index.png" alt="a" caption=${caption} />\n\n[그림 1](#fig-1)`, true), []);
+    }
+    for (const tag of ["3.1--2", "3.1–2"]) {
+      assert.deepEqual(await rules(`$$\nx \\tag{${tag}}\n$$\n\n[식](#eq-3.1-2)`), []);
+      assert.deepEqual(await rules(`$$\nx \\tag{${tag}}\n$$\n\n[식](#eq-3.1)`), ["error:anchor"]);
+    }
   });
 });

@@ -88,6 +88,31 @@ describe("maskCode", () => {
     // A backtick fence's info string can't contain a backtick.
     assert.equal(maskCode("```pip install numpy``` 를 실행한다.\n\n다음 문단").unclosedFenceLine, null);
   });
+
+  it("recognises a fence on the list marker's own line", () => {
+    for (const body of ["1. ```bash\n   # 주석\n   ```\n2. 다음\n\n## 절", "- ```python\n  # 주석\n  ```\n\n## 절", "> - ~~~\n>   # 주석\n>   ~~~\n\n## 절"]) {
+      const { prose, unclosedFenceLine } = maskCode(body);
+      assert.equal(unclosedFenceLine, null, body);
+      assert.ok(!prose.includes("주석"), body);
+      assert.ok(prose.includes("## 절"), body);
+    }
+  });
+
+  it("blanks comments on one line or several, code inside them included", () => {
+    for (const [open, close] of [["<!--", "-->"], ["{/*", "*/}"]] as const) {
+      const { prose, unclosedFenceLine } = maskCode(`앞 ${open} 하나 ${close} 뒤\n\n${open}\n# 둘\n\n\`\`\`\n${close}\n\n끝`);
+      assert.ok(!/하나|둘/.test(prose), open);
+      assert.match(prose, /앞 .* 뒤[^]*끝/);
+      assert.equal(prose.split("\n").length, 9);
+      assert.equal(unclosedFenceLine, null);
+    }
+  });
+
+  it("keeps text after a comment mark that is code or never closes", () => {
+    assert.ok(maskCode("`<!--` 는 주석이다.\n\n본문 -->").prose.includes("본문"));
+    assert.ok(maskCode("여는 <!-- 만 쓴 문단\n\n본문 --> 끝").prose.includes("본문"));
+    assert.ok(maskCode("{/* 만 쓴 줄\n\n본문").prose.includes("본문"));
+  });
 });
 
 describe("hasMathSyntax", () => {
@@ -267,6 +292,38 @@ describe("dates are read as UTC when they carry no offset, as Astro does", () =>
       assert.ok(found.includes("warning:pub-date"), `${pubDate} warns about the missing offset`);
     }
     assert.deepEqual(auditPost(post(LONG_BODY, { pubDate: "2026-11-03" }), { now: NOW }), []);
+  });
+});
+
+describe("dates that don't exist", () => {
+  it("rejects them instead of rolling into the next month", () => {
+    const found = (overrides: Record<string, unknown>) => auditPost(post(LONG_BODY, overrides), { now: NOW }).map((f) => `${f.severity}:${f.rule}`);
+    assert.deepEqual(found({ pubDate: "2026-02-30" }), ["error:pub-date"]);
+    assert.deepEqual(found({ pubDate: "2026-02-30T09:00:00+09:00" }), ["error:pub-date"]);
+    assert.deepEqual(found({ updatedDate: "2026-06-31T09:00:00+09:00" }), ["error:updated-date"]);
+    assert.deepEqual(found({ pubDate: "2024-02-29T09:00:00+09:00" }), []);
+  });
+});
+
+describe("cover image address", () => {
+  it("must be a full address or start with the base; a draft gets a warning", () => {
+    const found = (url: string, more: Record<string, unknown> = {}) =>
+      auditPost(post(LONG_BODY, { image: { url, alt: "보" }, ...more }), { now: NOW }).map((f) => `${f.severity}:${f.rule}`);
+    assert.deepEqual(found("images/beam.png"), ["error:image"]);
+    assert.deepEqual(found("images/beam.png", { draft: true }), ["warning:image"]);
+    for (const url of ["/blog/images/beam.png", "https://example.com/beam.png"]) assert.deepEqual(found(url), [], url);
+  });
+});
+
+describe("comments and indented headings", () => {
+  it("ignores headings and em dashes in comments", () => {
+    const body = `${LONG_BODY}\n\n<!--\n# 메모 — 나중에\n-->\n\n본문 <!-- 하나 — 둘 --> 끝`;
+    assert.deepEqual(auditPost(post(body), { now: NOW }), []);
+  });
+
+  it("counts headings indented by up to three spaces", () => {
+    assert.deepEqual(auditPost(post(LONG_BODY.replace("## 셋", "   ## 셋")), { now: NOW }), []);
+    assert.deepEqual(rules(auditPost(post(`${LONG_BODY}\n\n # 큰 제목`), { now: NOW })), ["error:h1"]);
   });
 });
 
