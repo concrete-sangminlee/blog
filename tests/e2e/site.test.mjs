@@ -437,15 +437,27 @@ describe("fixture site in a browser", () => {
   });
 
   it("prints code, tables and collapsed details in full on light paper", async () => {
-    const { page } = await open("/blog/structural-analysis-notes/");
+    // As wide as landscape or scaled-down paper, where the sidebar would fit.
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1280, height: 900 } });
     await page.emulateMedia({ media: "print" });
     const p = await page.evaluate(() => ({
       pre: getComputedStyle(document.querySelector(".expressive-code pre")).overflowX,
       wrap: getComputedStyle(document.querySelector(".expressive-code .ec-line .code")).whiteSpace,
       table: getComputedStyle(document.querySelector(".table-scroll")).overflowX,
       scheme: getComputedStyle(document.documentElement).colorScheme,
+      sidebar: getComputedStyle(document.querySelector(".toc-column")).display,
+      codeBreak: getComputedStyle(document.querySelector(".prose .expressive-code")).breakInside,
+      tableFont: getComputedStyle(document.querySelector(".prose table")).fontSize,
     }));
-    assert.deepEqual(p, { pre: "visible", wrap: "pre-wrap", table: "visible", scheme: "light" });
+    assert.deepEqual(p, {
+      pre: "visible",
+      wrap: "pre-wrap",
+      table: "visible",
+      scheme: "light",
+      sidebar: "none",
+      codeBreak: "avoid",
+      tableFont: "12.8px",
+    });
     await page.context().close();
   });
 
