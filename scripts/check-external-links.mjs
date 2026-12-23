@@ -7,7 +7,7 @@
  *
  *   npm run check:links [-- --dir=tests/fixtures/blog]
  *
- * Sites that refuse robots (401/403/429) or time out once are reported as
+ * Sites that refuse robots (401/403/429/999) or time out are reported as
  * warnings, not failures: a person can still open them.
  */
 import { readdir, readFile } from "node:fs/promises";
@@ -53,15 +53,19 @@ async function check(url) {
   let last = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      // HEAD first; many servers mishandle it, so fall back to GET.
+      // HEAD first; many servers mishandle it, so any error is GET's to confirm.
       let status = await request(url, "HEAD");
-      if (status === 405 || status === 403 || status === 400 || status === 404) status = await request(url, "GET");
+      if (status >= 400) status = await request(url, "GET");
       if (status < 400) return { result: "ok", detail: status };
       if (status === 404 || status === 410) return { result: "broken", detail: status };
-      if (status === 401 || status === 403 || status === 429) return { result: "warn", detail: status };
+      // 999 is LinkedIn's answer to robots.
+      if ([401, 403, 429, 999].includes(status)) return { result: "warn", detail: status };
       last = `HTTP ${status}`;
     } catch (error) {
-      last = error?.name === "TimeoutError" ? "timeout" : String(error?.cause?.code ?? error?.message ?? error);
+      // fetch gives up connecting before TIMEOUT_MS, with its own error code.
+      const code = error?.cause?.code;
+      const timedOut = error?.name === "TimeoutError" || code === "UND_ERR_CONNECT_TIMEOUT" || code === "ETIMEDOUT";
+      last = timedOut ? "timeout" : String(code ?? error?.message ?? error);
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }

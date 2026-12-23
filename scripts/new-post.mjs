@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Scaffold a draft post: npm run new-post "글 제목" [--slug=beam-deflection]
+ * Scaffold a draft post: npm run new-post -- "글 제목" [--slug=beam-deflection]
  * Shares slug, date and frontmatter rules with the admin and the audit.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -8,7 +8,8 @@ import path from "node:path";
 import { serializePost } from "../src/lib/frontmatter.ts";
 import { POST_LIMITS, slugAdvice, slugify, toOffsetIsoString } from "../src/lib/post-rules.ts";
 
-const CONTENT_DIR = path.join(import.meta.dirname, "..", "src", "content", "blog");
+const ROOT = path.join(import.meta.dirname, "..");
+const CONTENT_DIR = path.resolve(ROOT, process.env.BLOG_CONTENT_DIR ?? "src/content/blog");
 
 function fail(message) {
   console.error(message);
@@ -16,9 +17,12 @@ function fail(message) {
 }
 
 const args = process.argv.slice(2);
-const slugArg = args.find((arg) => arg.startsWith("--slug="))?.slice("--slug=".length);
+// Without the `--` separator npm takes --slug for itself and passes it on
+// only as this variable.
+const slugArg = args.find((arg) => arg.startsWith("--slug="))?.slice("--slug=".length) ?? process.env.npm_config_slug;
 const title = args.filter((arg) => !arg.startsWith("--slug=")).join(" ").trim();
-if (!title) fail('사용법: npm run new-post "글 제목" [--slug=영문-주소]');
+// npm turns "--slug 주소", without the =, into "true" and a stray title word.
+if (!title || args.includes("--slug") || slugArg === "true") fail('사용법: npm run new-post -- "글 제목" [--slug=영문-주소]');
 if (title.length < POST_LIMITS.title.min) fail(`제목은 ${POST_LIMITS.title.min}자 이상이어야 합니다`);
 if (title.length > POST_LIMITS.title.max) fail(`제목은 ${POST_LIMITS.title.max}자 이하로 줄여주세요`);
 
