@@ -25,8 +25,8 @@ const palette = {
   bg: "#08080a",
   surface: "#111114",
   text: "#e4e0d9",
-  secondary: "#8b8680",
-  muted: "#5c5955",
+  secondary: "#9b968f",
+  muted: "#85807a",
   accent: "#e8a849",
   border: "#232328",
 };

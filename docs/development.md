@@ -30,10 +30,10 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 | 명령 | 내용 |
 | --- | --- |
 | `npm run typecheck` | `astro check`: `.astro`와 `.ts` 전체를 strictest 설정으로 검사 |
-| `npm run audit:blog` | 글 감사: 빌드와 같은 파서로 읽어 찾는 문제(`.mdx` 문법과 `{…}`, 없는 컴포넌트, KaTeX가 못 그리는 수식, 글자 그대로 보일 `**`·`~~`·공백 든 이미지 경로·정의 없는 각주, 조사를 삼키는 주소, `===` 밑줄 h1), frontmatter 값의 형식(true/false, 따옴표 문자열, 숫자 태그, URL에 못 쓰는 slug, 대표 이미지의 url·alt), 길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 없는 식·그림 번호로 가는 `#eq-…`·`#fig-…` 링크와 두 번 쓴 번호, 한 문단의 `$` 두 개 이상(수식으로 읽혀 사라짐: 가격은 `\$`로), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지) |
+| `npm run audit:blog` | 글 감사: 빌드와 같은 파서로 읽어 찾는 문제(`.mdx` 문법과 `{…}`, 없는 컴포넌트, KaTeX가 못 그리는 수식, 글자 그대로 보일 `**`·`~~`·공백 든 이미지 경로·정의 없는 각주, 조사를 삼키는 주소, `===` 밑줄 h1), frontmatter 값의 형식(true/false, 따옴표 문자열, 숫자 태그, URL에 못 쓰는 slug, 대표 이미지의 url·alt), 길이, 섹션 수, em dash, `#` 제목, 미래 날짜, `/blog` 빠진 링크, alt 없는 이미지, 닫히지 않은 코드 블록, 없는 식·그림 번호로 가는 `#eq-…`·`#fig-…` 링크와 두 번 쓴 번호, 수식으로 읽혀 사라지는 가격의 `$`(가격은 `\$`로), 여는 `$$`와 같은 줄에 쓴 수식(발행 글에서 사라짐), 표 안 수식의 `|`와 칸이 넘치는 표 행, 없는 절·글·파일로 가는 링크와 끝의 `/`가 빠진 링크, 상대 주소, 크기를 안 적은 `<img>`, `.mdx`의 import/export 줄, 페이지가 이미 쓰는 id와 겹치는 제목, 없는 날짜(2월 30일 등), 하위 폴더나 예약된 주소(`about`, `posts`, `admin`, `og`, `images`, `404`), slug 충돌 (`-- --show-warnings`로 경고까지). 링크·id·이미지 크기·표 칸 수처럼 발행할 때만 문제인 것은 초안에서는 경고입니다 |
 | `npm test` | 공유 모듈 단위 테스트 (Node 내장 테스트 러너) |
 | `npm run build:fixture` | `tests/fixtures/blog`의 예시 글로 사이트를 `dist-fixture/`에 빌드 |
-| `npm run check:dist` | 빌드 결과의 내부 링크·앵커, 메타데이터, JSON-LD, 소셜 카드 크기, sitemap, 페이지 용량 예산(gzip: HTML 60KB, CSS 70KB, JS 25KB) 검사 |
+| `npm run check:dist` | 빌드 결과의 내부 링크·앵커, 메타데이터, JSON-LD, 자동 생성한 소셜 카드의 크기(직접 넣은 대표 이미지는 크기 제한 없음), sitemap, 페이지 용량 예산(gzip: HTML 60KB, CSS 70KB, JS 25KB) 검사 |
 | `npm run test:e2e` | 브라우저 테스트: admin(가짜 GitHub API, 이미지 업로드 포함), 예시 사이트(목차, 모바일, 페이지 전환), axe-core 접근성 검사 |
 | `npm run test:lighthouse` | 예시 사이트에 Lighthouse 모바일 검사(3회 중앙값). 기준 미달 시 실패, 보고서는 `lighthouse-reports/` |
 | `npm run check:links` | 글 속 외부 링크가 살아 있는지 확인 (CI가 매주 월요일 자동 실행) |

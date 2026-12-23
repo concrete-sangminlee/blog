@@ -609,8 +609,10 @@
   position: absolute;
   z-index: 95;
   width: max-content;
-  max-width: min(26rem, calc(100vw - 1rem));
-  max-height: 50vh;
+  max-width: min(26rem, calc(100% - 1rem));
+  /* Under half of the space below the fixed header, so the box always fits
+     either below or above its number. */
+  max-height: calc(50vh - 4rem);
   overflow: auto;
   margin: 0;
   padding: 0.75rem 1rem;

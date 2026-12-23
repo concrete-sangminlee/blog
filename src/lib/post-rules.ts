@@ -147,23 +147,33 @@ export interface Finding {
 }
 
 /**
- * Replace fenced code blocks (``` and ~~~) and inline code with blanks of
- * equal shape, so prose rules never fire on code while line numbers stay
+ * Replace fenced code blocks (``` and ~~~), inline code and comments with
+ * blanks of equal shape, so prose rules never fire on code while line numbers stay
  * exact. A `# comment` inside a bash block is not an <h1>.
  */
 export function maskCode(body: string): { prose: string; unclosedFenceLine: number | null } {
   const lines = body.split("\n");
   let fence: { marker: string; line: number } | null = null;
-  // Fences may sit inside blockquotes ("> ```") and list items (indented).
+  let commentEnd: string | null = null;
+  // Fences may sit inside blockquotes ("> ```") and list items (indented,
+  // or on the marker's own line: "1. ```bash").
   // A backtick fence's info string can't contain a backtick (CommonMark),
   // so "```pip install```" at the start of a line is inline code.
-  const FENCE_OPEN = /^(?:[ \t]*>)*[ \t]*(`{3,}(?![^`\n]*`)|~{3,})/;
+  const FENCE_OPEN = /^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)])[ \t]))*[ \t]*(`{3,}(?![^`\n]*`)|~{3,})/;
   const FENCE_CLOSE = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})\s*$/;
   const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
+  const COMMENT_OPEN = /(?<!\\)(?:<!--|\{\/\*)/;
   let inList = false;
   let previousBlank = true;
   let inIndentedCode = false;
-  const out = lines.map((line, index) => {
+  const out = lines.map((source, index) => {
+    let line = source;
+    if (commentEnd) {
+      const end = line.indexOf(commentEnd);
+      if (end < 0) return "";
+      line = " ".repeat(end + commentEnd.length) + line.slice(end + commentEnd.length);
+      commentEnd = null;
+    }
     if (fence) {
       const close = line.match(FENCE_CLOSE);
       if (close?.[1] && close[1][0] === fence.marker[0] && close[1].length >= fence.marker.length) {
@@ -174,6 +184,7 @@ export function maskCode(body: string): { prose: string; unclosedFenceLine: numb
     const open = line.match(FENCE_OPEN);
     if (open?.[1]) {
       fence = { marker: open[1], line: index };
+      if (LIST_ITEM.test(line)) inList = true;
       return "";
     }
 
@@ -188,23 +199,48 @@ export function maskCode(body: string): { prose: string; unclosedFenceLine: numb
     if (inIndentedCode) return "";
     if (blank) inIndentedCode = false;
 
-    return line.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, (m) => " ".repeat(m.length));
+    let text = line.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, (m) => " ".repeat(m.length));
+    // <!-- … --> (.md) and {/* … */} (.mdx), on one line or several.
+    for (let start = text.search(COMMENT_OPEN); start >= 0; start = text.search(COMMENT_OPEN)) {
+      const close = text[start] === "<" ? "-->" : "*/";
+      const end = text.indexOf(close, start + 3);
+      if (end >= 0) {
+        text = text.slice(0, start) + " ".repeat(end + close.length - start) + text.slice(end + close.length);
+        continue;
+      }
+      // Never closed, or cut off by the end of its paragraph: plain text.
+      // An HTML comment that starts its own line has no such limit.
+      const ownLine = text.slice(0, start).trim() === "";
+      const rest = lines.slice(index + 1);
+      const closing = rest.findIndex((next) => next.includes(close));
+      const blankLine = rest.findIndex((next) => next.trim() === "");
+      if (ownLine ? closing < 0 && close === "*/" : closing < 0 || (blankLine >= 0 && blankLine < closing)) break;
+      commentEnd = close;
+      text = text.slice(0, start);
+    }
+    return text;
   });
   const unclosed = fence as { marker: string; line: number } | null;
   return { prose: out.join("\n"), unclosedFenceLine: unclosed ? unclosed.line : null };
 }
 
+/**
+ * Inline math as an author means it: no spaces inside the "$", and a digit
+ * after the closing one only if the formula has TeX (`$\phi$16`, not "$3~$15").
+ */
+export const INLINE_MATH = /(?<![\\$])\$(?!\s)(?:[^$\n]*?\\[a-zA-Z][^$\n]*?(?<!\s)\$|[^$\n]+?(?<!\s)\$(?!\d))/;
+
 /** Strip math so `$...$` / `$$...$$` don't count as prose or trip rules. */
 function maskMath(prose: string): string {
   return prose
     .replace(/\$\$[\s\S]*?\$\$/g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/g, (m) => " ".repeat(m.length));
+    .replace(new RegExp(INLINE_MATH, "g"), (m) => " ".repeat(m.length));
 }
 
 /** True when the body uses `$...$` / `$$...$$` math outside of code. */
 export function hasMathSyntax(body: string): boolean {
   const { prose } = maskCode(body);
-  return /\$\$[\s\S]+?\$\$/.test(prose) || /(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/.test(prose);
+  return /\$\$[\s\S]+?\$\$/.test(prose) || INLINE_MATH.test(prose);
 }
 
 function asString(value: unknown): string | null {
@@ -221,6 +257,9 @@ function parseDate(value: unknown): Date | null {
   if (value instanceof Date) return Number.isNaN(value.valueOf()) ? null : value;
   if (typeof value !== "string") return null;
   let text = value.trim();
+  // YAML and Date roll February 30th over to March instead of rejecting it.
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})/.exec(text) ?? [];
+  if (day && Number(day) > new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) text += "T00:00:00Z";
   else if (/^\d{4}-\d{2}-\d{2}[T ]\d/.test(text)) {
     text = text.replace(" ", "T");
@@ -295,6 +334,8 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       const url = String((image as Record<string, unknown>)["url"]);
       if (url.startsWith("/") && !url.startsWith("//") && url !== base && !url.startsWith(`${base}/`)) {
         add("error", 1, "base-path", `대표 이미지 주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 이미지가 나오지 않습니다(${base}${url})`);
+      } else if (!/^(?:\/|https?:\/\/)/.test(url)) {
+        add(data["draft"] === true ? "warning" : "error", 1, "image", `대표 이미지 주소 ${url}로는 이미지를 찾을 수 없습니다. ${base}/images/…처럼 ${base}/부터, 다른 사이트의 이미지는 https://부터 쓰세요`);
       }
     }
   }
@@ -376,7 +417,7 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
 
   const headings: { depth: number; text: string; line: number }[] = [];
   proseLines.forEach((line, index) => {
-    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    const match = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
     if (match?.[1] && match[2]) {
       headings.push({ depth: match[1].length, text: match[2], line: index + 1 + offset });
     }
@@ -421,56 +462,10 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       const url = match[1] ?? match[2] ?? "";
       if (url.startsWith("//")) continue;
       if (url !== base && !url.startsWith(`${base}/`)) {
-        add("error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
+        add(isDraft ? "warning" : "error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
       }
     }
   });
-
-  // remark-math pairs ANY two "$" in a paragraph, so "$2에서 $3" renders
-  // "2에서 " as math and the dollar signs vanish. Math this audit already
-  // recognised was masked above; whatever "$" remain are prices or typos.
-  // Each list item and each table cell is its own inline context; link
-  // destinations, autolinks and HTML comments are never parsed as math.
-  const dollarText = prose
-    .replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, " "))
-    .split("\n")
-    .map((line) =>
-      line
-        .replace(/\]\([^)]*\)/g, "]()")
-        .replace(/<https?:[^>]*>/g, " ")
-        .replace(/https?:\/\/\S+/g, " ")
-        .replace(/^(?:[ \t]*>)+/, ""),
-    );
-  let paragraphStart = -1;
-  let dollars = 0;
-  const countDollars = (text: string) => (text.match(/(?<!\\)\$/g) ?? []).length;
-  const report = (line: number) =>
-    add(
-      "error",
-      line + 1 + offset,
-      "stray-dollar",
-      '한 문단에 "$"가 두 개 이상이면 그 사이가 수식으로 읽혀 사라집니다. 달러 기호는 \\$로 쓰고, 인라인 수식은 $x$처럼 한 줄에 쓰세요',
-    );
-  const flushParagraph = () => {
-    if (dollars >= 2) report(paragraphStart);
-    paragraphStart = -1;
-    dollars = 0;
-  };
-  dollarText.forEach((line, index) => {
-    if (line.trim() === "" || /^#{1,6}\s/.test(line)) {
-      flushParagraph();
-      return;
-    }
-    if (/^\s*\|/.test(line)) {
-      flushParagraph();
-      if (line.split("|").some((cell) => countDollars(cell) >= 2)) report(index);
-      return;
-    }
-    if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]/.test(line)) flushParagraph();
-    if (paragraphStart < 0) paragraphStart = index;
-    dollars += countDollars(line);
-  });
-  flushParagraph();
 
   if (data["math"] !== true && hasMathSyntax(body)) {
     add("warning", 0, "math", "본문에 $…$ 수식이 있는데 math: true가 아닙니다(수식 스타일은 자동으로 불러오지만, 표시해 두면 의도가 분명해집니다)");

@@ -71,6 +71,14 @@ describe("rehypeProse links", () => {
   });
 });
 
+describe("rehypeProse headings", () => {
+  it("names a heading by its own text, without its permalink's label", async () => {
+    const html = await run('<h2 id="a">결과 비교</h2><h2 id="b" aria-label="직접 쓴 이름">나</h2>', [[rehypeProse as never]]);
+    assert.match(html, /<h2 id="a" aria-label="결과 비교">결과 비교<a class="heading-anchor" href="#a" aria-label="‘결과 비교’ 섹션 링크">/);
+    assert.match(html, /<h2 id="b" aria-label="직접 쓴 이름">/, "an author's label wins");
+  });
+});
+
 describe("rehypeProse equation ids", () => {
   const display = (tag: string) =>
     `<span class="katex-display"><span class="katex"><span class="katex-html">x<span class="katex-tag"><span class="katex-strut"></span><span class="mord text"><span class="mord">${tag}</span></span></span></span></span></span>`;

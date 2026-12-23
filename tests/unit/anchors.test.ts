@@ -9,6 +9,8 @@ describe("equationId", () => {
     assert.equal(equationId(" 2-1a "), "eq-2-1a");
     assert.equal(equationId("A 1"), "eq-A-1");
     assert.equal(equationId("식 2"), "eq-식-2");
+    assert.equal(equationId("3.1--2"), "eq-3.1-2");
+    assert.equal(equationId("(3.1–2)"), "eq-3.1-2", "KaTeX draws -- as an en dash");
   });
 
   it("gives no id to a tag made only of symbols", () => {
@@ -20,6 +22,9 @@ describe("equationId", () => {
 describe("figureId", () => {
   it("numbers figures whose caption starts with the number", () => {
     assert.equal(figureId("그림 1. 단순보 처짐"), "fig-1");
+    assert.equal(figureId("그림 1(a). 하중"), "fig-1a");
+    assert.equal(figureId("Figure 2 (B) Load"), "fig-2b");
+    assert.equal(figureId("그림 1(계속)"), "fig-1");
     assert.equal(figureId("그림2 처짐"), "fig-2");
     assert.equal(figureId("Fig. 3-1 Mode shapes"), "fig-3-1");
     assert.equal(figureId("Figure 4b: detail"), "fig-4b");
@@ -56,6 +61,10 @@ describe("numberedTargets", () => {
       { id: "eq-A", label: "식 A", hint: "z" },
       { id: "fig-3", label: "Fig. 3", hint: "Modes" },
     ]);
+  });
+
+  it("reads a caption written as {\"…\"}", () => {
+    assert.deepEqual(numberedTargets('<Figure src="/a.png" alt="a" caption={"그림 4. 모드"} />'), [{ id: "fig-4", label: "그림 4", hint: "모드" }]);
   });
 
   it("skips code", () => {

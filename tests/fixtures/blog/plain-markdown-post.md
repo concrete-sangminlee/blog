@@ -52,6 +52,13 @@ program beam
 end program beam
 ```
 
+글에 보여 주는 HTML은 코드일 뿐이다. `<img src="/images/x.png">`, `<a href="/posts/">`, `<div id="app">`과 `<div id="app">`은 빌드 검사에서 진짜 태그로 읽히면 안 된다.
+
+```html
+<h1 id="app">제목</h1>
+<a href="/foo/bar.html"><img src="x.png"></a>
+```
+
 YouTube의 기본 퍼가기 코드는 너비가 560px로 고정되어 있지만, 휴대전화에서도 본문 폭을 넘으면 안 된다.
 
 <iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="예시 영상" allowfullscreen></iframe>

@@ -7,7 +7,7 @@
  * - every indexable page has one <h1>, a title, a description, a canonical
  *   URL and valid JSON-LD; no page has duplicate ids or images without alt,
  *   and images from public/images carry their width and height;
- * - og:image files exist and PNG cards are exactly 1200×630;
+ * - og:image files exist and generated cards are exactly 1200×630 PNGs;
  * - the sitemap lists only pages that exist, and never the admin or 404;
  * - each page stays within a gzipped weight budget for HTML, render-
  *   blocking CSS and entry JS (fonts and images load lazily, so they're
@@ -66,19 +66,66 @@ async function resolveFile(urlPath) {
 
 const decode = (value) =>
   value
-    .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+    .replace(/&gt;/g, ">")
+    // Astro writes & and quotes as &#38; and &#39;, Markdown as &#x26; and &#x22;.
+    .replace(/&#(?:x([\da-f]{1,5})|(\d{1,6}));/gi, (_, hex, dec) => String.fromCodePoint(hex ? parseInt(hex, 16) : dec))
+    .replace(/&amp;/g, "&");
 
-const htmlCache = new Map();
-async function idsOf(file) {
-  if (!htmlCache.has(file)) {
-    const html = await readFile(file, "utf8");
-    htmlCache.set(file, new Set([...html.matchAll(/\sid="([^"]*)"/g)].map((m) => decode(m[1]))));
+// Elements whose content is text to the browser, not markup.
+const RAW_TEXT = new Set(["script", "style", "title", "textarea"]);
+
+/**
+ * The start tags of a page, as the browser would see them. Code samples in
+ * a post contain `src="…"` in their text and whole `<img …>` tags in the
+ * copy button's attribute, so attributes can't be matched on the raw HTML.
+ * Attribute values are as written (still escaped); one without `=` is
+ * undefined.
+ */
+function parseTags(html) {
+  const tags = [];
+  const open = /<!--|<([a-z][^\s/>]*)/gi;
+  const attribute = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
+  for (let match = open.exec(html); match; match = open.exec(html)) {
+    if (!match[1]) {
+      // From inside the opening dashes: "<!-->" is already a whole comment.
+      const end = html.indexOf("-->", open.lastIndex - 2);
+      if (end !== -1) open.lastIndex = end + 3;
+      continue;
+    }
+    const attrs = new Map();
+    let end = open.lastIndex;
+    attribute.lastIndex = end;
+    for (let attr = attribute.exec(html); attr; attr = attribute.exec(html)) {
+      const key = attr[1].toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, attr[2] ?? attr[3] ?? attr[4]);
+      end = attribute.lastIndex;
+    }
+    end = html.indexOf(">", end) + 1 || html.length;
+    const name = match[1].toLowerCase();
+    const source = html.slice(match.index, end);
+    tags.push({ name, attrs, source });
+    open.lastIndex = end;
+    // "/>" really closes these inside an <svg>.
+    if (RAW_TEXT.has(name) && !source.endsWith("/>")) {
+      const close = new RegExp(`</${name}[\\s/>]`, "gi");
+      close.lastIndex = end;
+      open.lastIndex = close.exec(html)?.index ?? end;
+    }
   }
-  return htmlCache.get(file);
+  return tags;
+}
+
+const pageCache = new Map();
+async function readPage(file) {
+  if (!pageCache.has(file)) {
+    const html = await readFile(file, "utf8");
+    const tags = parseTags(html);
+    const ids = tags.flatMap(({ attrs }) => (attrs.has("id") ? [decode(attrs.get("id") ?? "")] : []));
+    pageCache.set(file, { html, tags, ids, idSet: new Set(ids) });
+  }
+  return pageCache.get(file);
 }
 
 function pngSize(buffer) {
@@ -120,37 +167,37 @@ async function checkUrl(file, raw, attr) {
     // (id="user-content-fn-%EC%B6%9C%EC%B2%98"), which is valid.
     const raw = url.hash.slice(1);
     const id = decodeURIComponent(raw);
-    const ids = await idsOf(target);
-    if (!ids.has(id) && !ids.has(raw)) fail(file, `${attr} "${value}" points at missing #${id}`);
+    const { idSet } = await readPage(target);
+    if (!idSet.has(id) && !idSet.has(raw)) fail(file, `${attr} "${value}" points at missing #${id}`);
   }
 }
 
 async function checkPage(file) {
-  const html = await readFile(file, "utf8");
+  const { html, tags, ids, idSet } = await readPage(file);
   const rel = path.relative(distDir, file);
   const isAdmin = rel.startsWith(`admin${path.sep}`);
   const noIndex = /<meta name="robots" content="noindex/.test(html);
 
-  for (const match of html.matchAll(/\s(href|src)="([^"]*)"/g)) {
-    await checkUrl(file, match[2], match[1]);
-  }
-  for (const match of html.matchAll(/\ssrcset="([^"]*)"/g)) {
-    for (const part of match[1].split(",")) await checkUrl(file, part.trim().split(/\s+/)[0] ?? "", "srcset");
+  for (const { attrs } of tags) {
+    for (const attr of ["href", "src"]) await checkUrl(file, attrs.get(attr) ?? "", attr);
+    for (const part of (attrs.get("srcset") ?? "").split(",")) {
+      await checkUrl(file, part.trim().split(/\s+/)[0] ?? "", "srcset");
+    }
   }
 
   if (!/<html lang="[^"]+"/.test(html)) fail(rel, "missing <html lang>");
   if (!/<title>[^<]+<\/title>/.test(html)) fail(rel, "missing <title>");
 
-  const ids = [...html.matchAll(/\sid="([^"]*)"/g)].map((m) => m[1]);
-  const dupes = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))];
+  const dupes = [...idSet].filter((id) => ids.indexOf(id) !== ids.lastIndexOf(id));
   if (dupes.length) fail(rel, `duplicate id(s): ${dupes.join(", ")}`);
 
-  for (const img of html.matchAll(/<img\b[^>]*>/g)) {
-    if (!/\salt=/.test(img[0])) fail(rel, `<img> without alt: ${img[0].slice(0, 80)}`);
+  for (const { attrs, source } of tags.filter(({ name }) => name === "img")) {
+    if (attrs.get("alt") === undefined) fail(rel, `<img> without alt: ${source.slice(0, 80)}`);
     // Images from public/images get their size at build time; without it
     // the page reflows as they load and #section links overshoot.
-    if (/\ssrc="\/blog\/images\//.test(img[0]) && !(/\swidth="\d+"/.test(img[0]) && /\sheight="\d+"/.test(img[0]))) {
-      fail(rel, `<img> without width/height: ${img[0].slice(0, 100)}`);
+    const sized = ["width", "height"].every((side) => /^\d+$/.test(attrs.get(side) ?? ""));
+    if (attrs.get("src")?.startsWith(`${BASE}images/`) && !sized) {
+      fail(rel, `<img> without width/height: ${source.slice(0, 100)}`);
     }
   }
 
@@ -182,7 +229,7 @@ async function checkPage(file) {
   }
   if (noIndex) return;
 
-  const h1s = (html.match(/<h1\b/g) ?? []).length;
+  const h1s = tags.filter(({ name }) => name === "h1").length;
   if (h1s !== 1) fail(rel, `expected exactly one <h1>, found ${h1s}`);
   if (!/<meta name="description" content="[^"]{10,}"/.test(html)) fail(rel, "missing meta description");
   if (!/<link rel="canonical" href="https:\/\/[^"]+"/.test(html)) fail(rel, "missing canonical URL");
@@ -203,7 +250,8 @@ async function checkPage(file) {
     if (url.origin === SITE) {
       const image = await resolveFile(url.pathname);
       if (!image) fail(rel, `og:image ${ogImage} does not exist`);
-      else if (image.endsWith(".png")) {
+      else if (url.pathname.startsWith(`${BASE}og/`)) {
+        // Only generated cards: an author's own cover may be any size.
         const size = pngSize(await readFile(image));
         if (!size || size.width !== 1200 || size.height !== 630) {
           fail(rel, `og:image ${ogImage} is ${size ? `${size.width}×${size.height}` : "not a PNG"}, expected 1200×630`);

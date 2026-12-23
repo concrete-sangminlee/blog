@@ -37,26 +37,39 @@ const server = await serveDist(DIST);
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const failures = [];
 
+/**
+ * One run. Lighthouse 13.6.0 now and then dies when a browser target closes
+ * just as it attaches to it (3 of 40 runs, on any build): no score comes out,
+ * so that run is repeated. Every other failure, and every low score, counts.
+ */
+async function measure(url, report) {
+  const args = [
+    "--yes",
+    LIGHTHOUSE,
+    url,
+    "--quiet",
+    "--output=json",
+    `--output-path=${report}`,
+    `--only-categories=${Object.keys(MIN).join(",")}`,
+    "--chrome-flags=--headless=new --no-sandbox",
+  ];
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run("npx", args, { env: { ...process.env, CHROME_PATH: chromePath }, maxBuffer: 64 * 1024 * 1024 });
+    } catch (error) {
+      if (attempt === 3 || !/Target\.getTargetInfo.*Session with given id not found/.test(error.stderr ?? "")) throw error;
+      console.log(`${url}: Lighthouse lost its browser session, measuring again`);
+    }
+  }
+}
+
 try {
   for (const [name, pathname] of PAGES) {
     const scores = Object.fromEntries(Object.keys(MIN).map((key) => [key, []]));
     const vitals = [];
     for (let i = 1; i <= RUNS; i++) {
       const report = path.join(OUT, `${name}-${i}.json`);
-      await run(
-        "npx",
-        [
-          "--yes",
-          LIGHTHOUSE,
-          `${server.origin}${pathname}`,
-          "--quiet",
-          "--output=json",
-          `--output-path=${report}`,
-          `--only-categories=${Object.keys(MIN).join(",")}`,
-          "--chrome-flags=--headless=new --no-sandbox",
-        ],
-        { env: { ...process.env, CHROME_PATH: chromePath }, maxBuffer: 64 * 1024 * 1024 },
-      );
+      await measure(`${server.origin}${pathname}`, report);
       const result = JSON.parse(await readFile(report, "utf8"));
       for (const key of Object.keys(MIN)) scores[key].push(result.categories[key]?.score ?? 0);
       const a = result.audits;

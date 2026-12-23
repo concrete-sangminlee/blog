@@ -2,11 +2,15 @@ import { readFileSync } from "node:fs";
 import type { Root } from "hast";
 import type { VFile } from "vfile";
 
-/** Lines taken by the frontmatter block, which the parser doesn't see. */
-function frontmatterLines(path: string | undefined): number {
-  if (!path) return 0;
+/**
+ * Lines above the text the parser was given. Astro cuts the frontmatter and
+ * the blank lines after it from a .md body, but only blanks out the
+ * frontmatter of .mdx, whose line numbers are already right.
+ */
+function linesBeforeBody(path: string | undefined): number {
+  if (!path || path.endsWith(".mdx")) return 0;
   try {
-    const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/.exec(readFileSync(path, "utf8"));
+    const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n\s*/.exec(readFileSync(path, "utf8"));
     return match ? match[0].split("\n").length - 1 : 0;
   } catch {
     return 0;
@@ -23,7 +27,7 @@ export default function rehypeKatexStrict() {
   return (_tree: Root, file: VFile) => {
     const problems = file.messages.filter((m) => m.source === "rehype-katex");
     if (problems.length === 0) return;
-    const offset = frontmatterLines(file.path);
+    const offset = linesBeforeBody(file.path);
     const details = problems
       .map((m) => {
         const cause = m.cause instanceof Error ? m.cause.message : m.reason;
