@@ -1064,6 +1064,27 @@ describe("admin", () => {
     assert.ok(page.__dialogs.some((m) => m.includes("GitHub의 본문이 그사이 바뀌었습니다")), "the overwrite is confirmed");
   });
 
+  it("still offers the autosave of a post deleted from another device", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "지운 글에 쓰던 문단.");
+    await page.waitForTimeout(AUTOSAVED);
+    repo.delete(`${DIR}/eureka.mdx`);
+    await page.click("#back-btn");
+    await page.locator("#draft-banner", { hasText: "유레카" }).getByRole("button").click();
+    await page.locator("#choice-dialog[open]").waitFor();
+    await page.click("#choice-restore");
+    await page.locator("#editor-status", { hasText: "불러왔습니다" }).waitFor();
+    assert.equal((await page.inputValue("#ed-body")).trim(), "지운 글에 쓰던 문단.");
+    assert.equal(await page.inputValue("#ed-slug"), "eureka");
+  });
+
+  it("autosaves the last words when the page is closed right after typing", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "닫기 직전에 쓴 문장.");
+    await page.reload();
+    assert.match((await autosaves(page, `${DIR}/eureka.mdx`))[0]?.text ?? "", /닫기 직전에 쓴 문장/);
+  });
+
   it("restores a removed cover image as removed", async () => {
     await openPost(page);
     await page.fill("#ed-image-url", "");

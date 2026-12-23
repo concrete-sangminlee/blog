@@ -18,7 +18,9 @@ export function displayMath(tex: string, html: string): string {
 /**
  * `$…$` and `$$…$$` for marked, read the way the build (remark-math) reads
  * them: a display formula has its `$$` on lines of their own, text after
- * the opening `$$` is dropped, and `$$…$$` within a line is inline.
+ * the opening `$$` is dropped, and without a closing line it runs to the
+ * end. `$$…$$` within a line is inline, and so is "$5와 $" in "$5와 $6":
+ * better seen here than after publishing.
  */
 export function mathExtensions(render: (tex: string, displayMode: boolean) => string): TokenizerAndRendererExtension[] {
   return [
@@ -30,7 +32,7 @@ export function mathExtensions(render: (tex: string, displayMode: boolean) => st
         return at < 0 ? undefined : at;
       },
       tokenizer(src) {
-        const match = /^ {0,3}(\${2,})[^$\n]*\n(?:([\s\S]*?)\n)?? {0,3}\1\$*[ \t]*(?:\n|$)/.exec(src);
+        const match = /^ {0,3}(\${2,})[^$\n]*(?:\n([\s\S]*?))??(?:\n {0,3}\1\$*[ \t]*(?:\n|$)|$)/.exec(src);
         return match ? { type: "mathBlock", raw: match[0], text: match[2] ?? "" } : undefined;
       },
       renderer: (token) => displayMath(String(token["text"]), render(String(token["text"]), true)),
@@ -43,8 +45,8 @@ export function mathExtensions(render: (tex: string, displayMode: boolean) => st
         return at < 0 ? undefined : at;
       },
       tokenizer(src) {
-        const match = /^\$\$(?!\$)([^$\n]+)\$\$(?!\$)/.exec(src) ?? /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/.exec(src);
-        return match ? { type: "mathInline", raw: match[0], text: match[1] ?? "" } : undefined;
+        const match = /^(\$+)(?!\$)([\s\S]*?[^$])\1(?!\$)/.exec(src);
+        return match ? { type: "mathInline", raw: match[0], text: (match[2] ?? "").trim() } : undefined;
       },
       renderer: (token) => render(String(token["text"]), false),
     },

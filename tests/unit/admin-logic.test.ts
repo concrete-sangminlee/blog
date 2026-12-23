@@ -6,6 +6,7 @@ import {
   mergeAutosave,
   moveAutosave,
   readAutosaves,
+  releaseAutosaves,
   removeAutosave,
   renameAutosaves,
   restoreAutosave,
@@ -103,6 +104,15 @@ describe("autosave records", () => {
     assert.deepEqual(readAutosaves(path), []);
     assert.deepEqual(readAutosaves("src/content/blog/b.mdx").map((a) => [a.text, a.slug]), [["하나", "b"], ["둘", "c"]]);
   });
+
+  it("offers the autosaves of a post that is gone from GitHub as new posts", () => {
+    storeAutosave(autosaveKey(path, "x"), { text: "지운 글", at: 3, slug: "a" });
+    stored.set("blog-admin:autosave:src/content/blog/b.mdx", JSON.stringify({ text: "옛 버전", at: 2 }));
+    storeAutosave(autosaveKey("src/content/blog/c.mdx", "x"), { text: "있는 글", at: 1 });
+    releaseAutosaves(["src/content/blog/c.mdx"]);
+    assert.deepEqual(readAutosaves(null).map((a) => [a.text, a.slug]), [["지운 글", "a"], ["옛 버전", undefined]]);
+    assert.deepEqual(readAutosaves("src/content/blog/c.mdx").map((a) => a.text), ["있는 글"]);
+  });
 });
 
 describe("restoreAutosave", () => {
@@ -186,5 +196,9 @@ describe("mathExtensions", () => {
     assert.equal(html("문단\n$$\na\n$$\n다음"), '<p>문단</p>\n<div class="math-display">[D:a]</div><p>다음</p>');
     // Text after the opening $$ is dropped, and the next formula is unaffected.
     assert.equal(html("$$ a = b\n+ c\n$$\n\n글\n\n$$\nx\n$$"), '<div class="math-display">[D:+ c]</div><p>글</p>\n<div class="math-display">[D:x]</div>');
+    // Mistakes the build doesn't forgive: a formula never closed, and prices.
+    assert.equal(html("$$a\n+ b$$\n\n글"), '<div class="math-display">[D:+ b$$\n\n글]</div>');
+    assert.equal(html("커피는 $5, 차는 $6"), "<p>커피는 [I:5, 차는]6</p>");
+    assert.equal(html("커피는 \\$5, 차는 \\$6"), "<p>커피는 $5, 차는 $6</p>");
   });
 });

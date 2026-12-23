@@ -19,6 +19,7 @@ import {
   autosaveKey,
   moveAutosave,
   readAutosaves,
+  releaseAutosaves,
   removeAutosave,
   renameAutosaves,
   restoreAutosave,
@@ -313,6 +314,7 @@ async function openList() {
       .map(summarize)
       .sort((a, b) => b.pubDate.localeCompare(a.pubDate));
     setStatus(ui.listStatus, posts.length ? `${posts.length}개의 글` : "");
+    releaseAutosaves(files.map((file) => file.path));
     renderDraftBanner();
     renderTagOptions();
     renderList();

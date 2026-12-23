@@ -33,17 +33,17 @@ export function autosaveKey(path: string | null, id: string) {
   return `${AUTOSAVE_PREFIX}${path ?? "new"}#${id}`;
 }
 
-/** Every autosave of a post (null: of new posts), newest first. */
-export function readAutosaves(path: string | null): StoredAutosave[] {
-  const found: StoredAutosave[] = [];
+/** Every readable autosave, newest first, with the post (or "new") and the session it belongs to. */
+function records(): { post: string; id: string; saved: StoredAutosave }[] {
+  const found: ReturnType<typeof records> = [];
   try {
-    const plain = AUTOSAVE_PREFIX + (path ?? "new");
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i) ?? "";
-      if (key !== plain && !key.startsWith(`${plain}#`)) continue;
+      if (!key.startsWith(AUTOSAVE_PREFIX)) continue;
+      const [, post = "", id = "old"] = /^(.*?)(?:#([\w-]+))?$/.exec(key.slice(AUTOSAVE_PREFIX.length)) ?? [];
       try {
         const record = JSON.parse(localStorage.getItem(key) ?? "null") as Autosave | null;
-        if (typeof record?.text === "string") found.push({ ...record, key });
+        if (typeof record?.text === "string") found.push({ post, id, saved: { ...record, key } });
       } catch {
         /* unreadable: nothing to offer */
       }
@@ -51,7 +51,14 @@ export function readAutosaves(path: string | null): StoredAutosave[] {
   } catch {
     /* storage is blocked */
   }
-  return found.sort((a, b) => b.at - a.at);
+  return found.sort((a, b) => b.saved.at - a.saved.at);
+}
+
+/** Every autosave of a post (null: of new posts), newest first. */
+export function readAutosaves(path: string | null): StoredAutosave[] {
+  return records()
+    .filter(({ post }) => post === (path ?? "new"))
+    .map(({ saved }) => saved);
 }
 
 /** False when the browser refused (full or blocked); the previous record is then still there. */
@@ -80,10 +87,20 @@ export function moveAutosave({ key: from, ...record }: StoredAutosave, to: strin
 
 /** After a draft's address changed, its remaining autosaves follow it. */
 export function renameAutosaves(from: { path: string; slug: string }, to: { path: string; slug: string }) {
-  for (const saved of readAutosaves(from.path)) {
-    const id = saved.key.split("#")[1] ?? "old";
+  for (const { post, id, saved } of records()) {
     // A record that hadn't changed the address must not change it back.
-    moveAutosave(saved, autosaveKey(to.path, id), saved.slug === from.slug ? { slug: to.slug } : {});
+    if (post === from.path) moveAutosave(saved, autosaveKey(to.path, id), saved.slug === from.slug ? { slug: to.slug } : {});
+  }
+}
+
+/**
+ * Autosaves of posts no longer on GitHub (deleted or renamed from another
+ * tab or device) can't be reached through the list, so they are offered as
+ * new posts instead.
+ */
+export function releaseAutosaves(paths: readonly string[]) {
+  for (const { post, id, saved } of records()) {
+    if (post !== "new" && !paths.includes(post)) moveAutosave(saved, autosaveKey(null, id));
   }
 }
 
