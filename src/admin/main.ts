@@ -15,9 +15,19 @@ import { getReadingMinutes } from "@/lib/reading-time";
 import { bytesToBase64 } from "@/lib/encoding";
 import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddition, type RemoteFile } from "./github";
 import { formatBytes, ImageRejected, prepareImage, type PreparedImage } from "./images";
-import { clearAutosave, mergeAutosave, readAutosave, storeAutosave, type Autosave } from "./autosave";
+import {
+  autosaveKey,
+  moveAutosave,
+  readAutosaves,
+  releaseAutosaves,
+  removeAutosave,
+  renameAutosaves,
+  restoreAutosave,
+  storeAutosave,
+  type StoredAutosave,
+} from "./autosave";
 import { bodyLine } from "./lines";
-import { displayMath, framePageLinks, PREVIEW_STYLE, previewSource } from "./preview";
+import { framePageLinks, mathExtensions, PREVIEW_STYLE, previewSource } from "./preview";
 import { numberedTargets } from "@/lib/anchors";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
@@ -304,6 +314,7 @@ async function openList() {
       .map(summarize)
       .sort((a, b) => b.pubDate.localeCompare(a.pubDate));
     setStatus(ui.listStatus, posts.length ? `${posts.length}개의 글` : "");
+    releaseAutosaves(files.map((file) => file.path));
     renderDraftBanner();
     renderTagOptions();
     renderList();
@@ -344,7 +355,7 @@ function renderList() {
     chip.setAttribute("aria-pressed", String(key === listFilter));
   }
   if (visible.length === 0) {
-    ui.postList.replaceChildren(el("li", { className: "empty" }, query ? "찾는 글이 없습니다." : "아직 글이 없습니다."));
+    ui.postList.replaceChildren(el("li", { className: "empty" }, posts.length ? "찾는 글이 없습니다." : "아직 글이 없습니다."));
     return;
   }
   ui.postList.replaceChildren(
@@ -365,7 +376,7 @@ function renderList() {
               ? el("span", { className: "badge badge-draft" }, "초안")
               : el("span", { className: "badge badge-live" }, "발행"),
             errors > 0 && el("span", { className: "badge badge-error" }, `오류 ${errors}`),
-            readAutosave(post.file.path) && el("span", { className: "badge badge-warn" }, "자동 저장본"),
+            readAutosaves(post.file.path).length > 0 && el("span", { className: "badge badge-warn" }, "자동 저장본"),
             warnings > 0 && el("span", { className: "badge badge-warn" }, `확인 ${warnings}`),
             post.pubDate && el("time", { dateTime: post.pubDate }, post.pubDate.slice(0, 16).replace("T", " ")),
             el("span", {}, post.file.name),
@@ -387,25 +398,28 @@ function renderTagOptions() {
   );
 }
 
+function autosavedTitle(saved: StoredAutosave): string {
+  try {
+    const value = parsePost(saved.text).data["title"];
+    if (typeof value === "string" && value) return value;
+  } catch {
+    /* shown without a title */
+  }
+  return "(제목 없음)";
+}
+
 /** An unsaved new post survives a reload in the autosave: offer it. */
 function renderDraftBanner() {
-  const saved = readAutosave(null);
+  const [saved, ...older] = readAutosaves(null);
   if (!saved) {
     ui.draftBanner.hidden = true;
     ui.draftBanner.replaceChildren();
     return;
   }
-  let title = "";
-  try {
-    const value = parsePost(saved.text).data["title"];
-    title = typeof value === "string" ? value : "";
-  } catch {
-    /* shown without a title */
-  }
   const when = new Date(saved.at).toLocaleString("ko-KR");
   const resume = el("button", { type: "button", className: "btn btn-primary btn-sm" }, "이어 쓰기");
   resume.addEventListener("click", () => void openEditor(null));
-  ui.draftBanner.replaceChildren(el("span", {}, `저장하지 않은 새 글: ${title || "(제목 없음)"} · ${when}`), resume);
+  ui.draftBanner.replaceChildren(el("span", {}, `저장하지 않은 새 글: ${autosavedTitle(saved)} · ${when}${older.length ? ` · 외 ${older.length}개` : ""}`), resume);
   ui.draftBanner.hidden = false;
 }
 
@@ -442,24 +456,54 @@ interface EditorState {
    * next save must be confirmed, since it replaces the other version.
    */
   remoteBody: string | null;
+  /** This session's own autosave record (see autosaveKey). */
+  autosaveId: string;
+  /** The last save, if GitHub's answer to it was lost: it may have landed. */
+  unconfirmed: Submission | null;
+}
+
+/** What one save sends. */
+interface Submission {
+  form: FormValues;
+  text: string;
+  target: string;
+  images: PreparedImage[];
 }
 
 let editor: EditorState | null = null;
 /** Bumped by every open/close, so a slow load can't replace a newer view. */
 let openTicket = 0;
 
-function writeAutosave(path: string | null, text: string) {
-  if (!editor) return;
-  const record: Autosave = {
-    text,
+const AUTOSAVE_FAILED = "브라우저 저장 공간이 부족하거나 막혀 있어 자동 저장하지 못했습니다. 저장을 누르거나, 쓴 내용을 다른 곳에 복사해 두세요.";
+
+/**
+ * Bring this session's autosave in line with the form: stored while there
+ * are unsaved changes, removed once there are none. False if the browser
+ * refused to store it.
+ */
+function autosave(): boolean {
+  window.clearTimeout(autosaveTimer);
+  if (!editor) return true;
+  const key = autosaveKey(editor.path, editor.autosaveId);
+  if (!isDirty()) {
+    removeAutosave(key);
+    return true;
+  }
+  return storeAutosave(key, {
+    text: composePost().text,
     at: Date.now(),
     baseSha: editor.sha,
     baseText: editor.baseText,
     slug: ui.slug.value.trim(),
     slugTouched: editor.slugTouched,
-  };
-  storeAutosave(path, record);
+    bodyConflict: editor.remoteBody !== null,
+  });
 }
+
+// Another tab restored or discarded this session's record while it is still being edited here.
+window.addEventListener("storage", (event) => {
+  if (event.newValue === null) autosave();
+});
 
 function toLocalInput(value: string): string {
   const date = new Date(value);
@@ -567,6 +611,8 @@ function composeFrom(form: FormValues, original: FrontmatterData, { now = new Da
   };
 
   if (stamp && form.touchUpdated) data["updatedDate"] = toOffsetIsoString(now);
+  // A post dated now has no earlier revision (the build refuses one).
+  else if (stamp && form.publishNow) delete data["updatedDate"];
 
   const imageUrl = form.imageUrl.trim();
   const imageAlt = form.imageAlt.trim();
@@ -592,10 +638,15 @@ function slugEditable(): boolean {
   return editor !== null && (editor.path === null || editor.original["draft"] === true);
 }
 
+/** Whether this address differs from the open draft's own (a new post has none yet). */
+function changesSlug(slug: string): boolean {
+  return Boolean(editor?.path) && slugEditable() && slug !== idOf(editor?.path ?? "");
+}
+
 /** Where this save writes: a new post's slug, a renamed draft, or the loaded file. */
 function targetFor(slug: string): string {
   if (!editor?.path) return targetPath(slug);
-  if (slugEditable() && slug && slug !== idOf(editor.path)) {
+  if (slug && changesSlug(slug)) {
     const ext = editor.path.match(/\.mdx?$/)?.[0] ?? ".mdx";
     return `${REPO.contentDir}/${slug}${ext}`;
   }
@@ -610,7 +661,7 @@ function isDirty(): boolean {
   // Not tied to the visible view: after an expired token sends the author
   // to the login view, the open editor's changes still count.
   if (!editor) return false;
-  return composeForCompare() !== editor.baseline;
+  return composeForCompare() !== editor.baseline || changesSlug(ui.slug.value.trim());
 }
 
 function composeForCompare(): string {
@@ -625,7 +676,16 @@ function confirmDiscard(): boolean {
     setStatus(ui.editorStatus, "저장이 끝날 때까지 기다려 주세요.", "error");
     return false;
   }
-  return !isDirty() || confirm("저장하지 않은 변경 사항이 있습니다. 나가시겠습니까?");
+  // The last words typed may still be waiting for the autosave's delay.
+  const kept = autosave();
+  return (
+    !isDirty() ||
+    confirm(
+      kept
+        ? "저장하지 않은 변경 사항이 있습니다. 나가시겠습니까?"
+        : "저장하지 않은 변경 사항이 있고, 브라우저 저장 공간이 부족하거나 막혀 있어 자동 저장도 하지 못했습니다. 나가면 사라집니다. 나가시겠습니까?",
+    )
+  );
 }
 
 /** Ask with three answers; resolves to the button's value ("" if dismissed). */
@@ -701,6 +761,8 @@ async function openEditor(path: string | null) {
     baseline: "",
     slugTouched: Boolean(path),
     remoteBody: null,
+    autosaveId: crypto.randomUUID(),
+    unconfirmed: null,
   };
   pending.clear();
   renderPending();
@@ -715,43 +777,47 @@ async function openEditor(path: string | null) {
   updateEditorChrome();
   editor.baseline = composeForCompare();
 
-  const saved = readAutosave(path);
-  if (saved && saved.text !== editor.baseline) {
+  const { baseline } = editor;
+  const offers = readAutosaves(path).filter((saved) => {
+    if (saved.text !== baseline || (saved.slug && changesSlug(saved.slug))) return true;
+    removeAutosave(saved.key); // GitHub already has it
+    return false;
+  });
+  for (const [i, saved] of offers.entries()) {
     show("editor");
     const when = new Date(saved.at).toLocaleString("ko-KR");
-    const answer = await choose(`${when}에 자동 저장된 내용이 있습니다. 불러올까요? (나중에: 자동 저장본을 그대로 둡니다)`);
+    const which = offers.length > 1 ? ` ${offers.length}개 중 ${i + 1}번째: “${autosavedTitle(saved)}”.` : "";
+    const answer = await choose(`${when}에 자동 저장된 내용이 있습니다.${which} 불러올까요? (나중에: 자동 저장본을 그대로 둡니다)`);
     if (ticket !== openTicket || editor === null) return;
+    if (answer === "discard") removeAutosave(saved.key);
+    if (answer === "discard" || answer === "later") continue;
     if (answer === "restore") {
       try {
-        const remoteChanged = remote && saved.baseSha && saved.baseText !== undefined && saved.baseSha !== remote.sha;
-        if (remote && remoteChanged) {
-          const merged = mergeAutosave(saved.baseText ?? "", saved.text, remote.text);
-          fillForm(merged.data, merged.body);
-          if (merged.bodyConflict) {
-            editor.remoteBody = merged.remoteBody;
-            setStatus(
-              ui.editorStatus,
-              "GitHub의 본문도 그사이 바뀌었습니다. 지금 편집기에는 자동 저장본의 본문이 있고, 저장하면 GitHub의 본문을 덮어씁니다(저장할 때 다시 묻습니다). 바뀐 속성은 합쳤습니다.",
-              "error",
-            );
-          } else {
-            setStatus(ui.editorStatus, "자동 저장본을 GitHub에서 바뀐 내용과 합쳐 불러왔습니다. 아직 저장되지 않았습니다.");
-          }
+        const restored = restoreAutosave(saved, remote);
+        fillForm(restored.data, restored.body);
+        editor.remoteBody = restored.remoteBody;
+        if (restored.remoteBody !== null) {
+          setStatus(
+            ui.editorStatus,
+            "GitHub의 본문도 그사이 바뀌었습니다. 지금 편집기에는 자동 저장본의 본문이 있고, 저장하면 GitHub의 본문을 덮어씁니다(저장할 때 다시 묻습니다). 바뀐 속성은 합쳤습니다.",
+            "error",
+          );
+        } else if (restored.merged) {
+          setStatus(ui.editorStatus, "자동 저장본을 GitHub에서 바뀐 내용과 합쳐 불러왔습니다. 아직 저장되지 않았습니다.");
         } else {
-          const restored = parsePost(saved.text);
-          fillForm({ ...data, ...restored.data }, restored.body);
           setStatus(ui.editorStatus, "자동 저장본을 불러왔습니다. 아직 GitHub에는 저장되지 않았습니다.");
         }
-        if (!path && saved.slug) {
+        if (saved.slug && slugEditable()) {
           ui.slug.value = saved.slug;
-          editor.slugTouched = saved.slugTouched ?? false;
+          editor.slugTouched = saved.slugTouched ?? Boolean(path);
         }
+        // This session continues that record.
+        moveAutosave(saved, autosaveKey(path, editor.autosaveId));
       } catch {
         setStatus(ui.editorStatus, "자동 저장본이 손상되어 불러오지 못했습니다.", "error");
       }
-    } else if (answer === "discard") {
-      clearAutosave(path);
     }
+    break;
   }
 
   show("editor");
@@ -818,9 +884,8 @@ function refreshEditor() {
   renderPublishChecklist();
 
   window.clearTimeout(autosaveTimer);
-  const path = editor.path;
   autosaveTimer = window.setTimeout(() => {
-    if (isDirty()) writeAutosave(path, text);
+    if (!autosave()) setStatus(ui.editorStatus, AUTOSAVE_FAILED, "error");
   }, 800);
 }
 
@@ -1009,6 +1074,7 @@ function insertText(textarea: HTMLTextAreaElement, text: string, selectStart?: n
 
 async function addImages(files: Iterable<File>) {
   if (!editor) return;
+  const session = editor;
   const list = [...files].filter((file) => file.type.startsWith("image/") || /\.svg$/i.test(file.name));
   if (list.length === 0) return;
   // Each image gets its own paragraph after the previous one; the caret
@@ -1020,6 +1086,8 @@ async function addImages(files: Iterable<File>) {
     setStatus(ui.editorStatus, `${file.name} 처리 중…`);
     try {
       const image = await prepareImage(file, imageFolder(), SITE_BASE);
+      // The post was left meanwhile; the image isn't for the one open now.
+      if (editor !== session) return;
       pending.set(image.url, image);
       const start = ui.body.selectionStart;
       const before = ui.body.value.slice(0, start);
@@ -1037,6 +1105,7 @@ async function addImages(files: Iterable<File>) {
         "success",
       );
     } catch (error) {
+      if (editor !== session) return;
       setStatus(ui.editorStatus, error instanceof ImageRejected ? error.message : `이미지 처리 실패: ${errorMessage(error)}`, "error");
     }
   }
@@ -1307,22 +1376,102 @@ async function loadModule<T>(load: () => Promise<T>, what: string): Promise<T> {
   }
 }
 
+/** No usable answer to a commit: it may have landed all the same. */
+function outcomeUnknown(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof GitHubError && (error.isTimeout || error.status >= 500));
+}
+
+/** Whether GitHub now holds exactly what was sent. The network may only just be coming back, so a failed read is retried. */
+async function landed(github: GitHubClient, { target, text }: Submission): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    try {
+      return (await github.getFile(target))?.text === text;
+    } catch {
+      /* try again */
+    }
+  }
+  return false;
+}
+
+/** The commit is on GitHub: make it the base the editor goes on from. */
+async function adoptCommit(session: EditorState, { form, text, target, images }: Submission) {
+  const sha = await gitBlobSha(new TextEncoder().encode(text));
+  removeAutosave(autosaveKey(session.path, session.autosaveId));
+  if (session.path && session.path !== target) {
+    renameAutosaves({ path: session.path, slug: idOf(session.path) }, { path: target, slug: idOf(target) });
+  }
+  for (const image of images) {
+    pending.delete(image.url);
+    uploaded.set(image.url, image);
+  }
+  const summary = summarize({ path: target, name: target.split("/").pop() ?? target, sha, text });
+  posts = [summary, ...posts.filter((post) => post.file.path !== target && post.file.path !== session.path)];
+
+  session.path = target;
+  session.sha = sha;
+  session.baseText = text;
+  session.remoteBody = null;
+  session.unconfirmed = null;
+  session.original = parsePost(text).data;
+  const pubOriginal = String(session.original["pubDate"] ?? "");
+  // The baseline is what was committed, not the form now: anything typed
+  // since must still count as unsaved.
+  session.baseline = composeFrom({ ...form, pubDateOriginal: pubOriginal, pubDate: toLocalInput(pubOriginal) }, session.original, {
+    now: new Date(0),
+    stamp: false,
+  });
+  if (ui.pubDate.value === form.pubDate) ui.pubDate.value = toLocalInput(pubOriginal);
+  ui.pubDate.dataset["original"] = pubOriginal;
+  // Keep an address the author changed since, but not one that merely followed the title.
+  if (!session.slugTouched || !slugEditable() || ui.slug.value.trim() === form.slug) ui.slug.value = idOf(target);
+  session.slugTouched = true;
+  autosave();
+  ui.deleteBtn.hidden = false;
+  ui.touchUpdatedWrap.hidden = false;
+  ui.editorHeading.textContent = "글 수정";
+  updateEditorChrome();
+  renderPending();
+}
+
+function announceSaved(created: boolean, { form, target }: Submission) {
+  setStatus(
+    ui.editorStatus,
+    `${created ? "만들었습니다" : "저장했습니다"}. ${form.draft ? "초안이라 사이트에는 보이지 않습니다." : `배포가 끝나면 ${SITE_BASE}/${idOf(target)}/ 에 반영됩니다.`}` +
+      (isDirty() ? " 저장하는 동안 고친 내용은 아직 저장되지 않았습니다." : ""),
+    "success",
+  );
+  refreshEditor();
+}
+
 async function save() {
   if (!client || !editor || saving) return;
   // Lock first, before anything awaits: the editor can't be left (or a
   // second save started) while this one is checking, so its result can
   // never land in another post's editor.
   const session = editor;
-  const form = readForm();
-  const now = new Date();
-  const text = composeFrom(form, session.original, { now });
-  const target = targetFor(form.slug);
-  const renaming = session.path !== null && target !== session.path;
-  const title = form.title.trim();
+  const github = client;
   saving = true;
   ui.saveBtn.disabled = true;
   setStatus(ui.editorStatus, "점검하는 중…");
   try {
+    // If the last save did land, this one continues from it instead of
+    // colliding with it.
+    const earlier = session.unconfirmed;
+    if (earlier && (await landed(github, earlier))) {
+      const created = !session.path;
+      await adoptCommit(session, earlier);
+      if (!isDirty()) {
+        announceSaved(created, earlier);
+        return;
+      }
+    }
+
+    const form = readForm();
+    const text = composeFrom(form, session.original);
+    const target = targetFor(form.slug);
+    const renaming = session.path !== null && target !== session.path;
+    const title = form.title.trim();
     const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings()];
     if (!hasErrors(findings)) {
       // The checks that need the real parser (MDX syntax and {…}, TeX that
@@ -1353,7 +1502,7 @@ async function save() {
     const unknown = [...referenced].filter((url) => !pending.has(url));
     if (unknown.length > 0) {
       setStatus(ui.editorStatus, "이미지를 확인하는 중…");
-      const missing = await client.missingFiles(unknown.map((url) => `public${url.slice(SITE_BASE.length)}`));
+      const missing = await github.missingFiles(unknown.map((url) => `public${url.slice(SITE_BASE.length)}`));
       if (editor !== session) return;
       if (missing.length > 0) {
         setStatus(
@@ -1376,63 +1525,23 @@ async function save() {
         ]
       : [{ path: target, sha: session.sha }];
     const message = session.path ? (renaming ? `Rename: ${title} (${idOf(session.path)} -> ${idOf(target)})` : `Update: ${title}`) : `New post: ${title}`;
+    const submission: Submission = { form, text, target, images };
     let commitSha: string | null = null;
     try {
-      const result = await client.commit(message, { additions, deletions: renaming && session.path ? [session.path] : [] }, expect);
+      const result = await github.commit(message, { additions, deletions: renaming && session.path ? [session.path] : [] }, expect);
       commitSha = result.commitSha;
     } catch (error) {
-      // No answer in time: the commit may still have landed. If GitHub now
-      // holds exactly this text, it did.
-      if (!(error instanceof GitHubError && error.isTimeout)) throw error;
-      const now = await client.getFile(target).catch(() => null);
-      if (now?.text !== text) throw error;
+      if (!outcomeUnknown(error)) throw error;
+      session.unconfirmed = submission;
+      setStatus(ui.editorStatus, "응답을 받지 못해 저장되었는지 확인하는 중…");
+      if (!(await landed(github, submission))) throw error;
     }
-    const sha = await gitBlobSha(bytes);
-
-    if (session.path) clearAutosave(session.path);
-    else clearAutosave(null);
-    for (const image of images) {
-      pending.delete(image.url);
-      uploaded.set(image.url, image);
-    }
-    const summary = summarize({ path: target, name: target.split("/").pop() ?? target, sha, text });
-    posts = [summary, ...posts.filter((post) => post.file.path !== target && post.file.path !== session.path)];
     if (editor !== session) return; // defensive: never write into another post's editor
 
     const created = !session.path;
-    session.path = target;
-    session.sha = sha;
-    session.baseText = text;
-    session.remoteBody = null;
-    session.original = parsePost(text).data;
-    const pubOriginal = String(session.original["pubDate"] ?? "");
-    // The baseline is what was committed, not the form now: anything typed
-    // while the save was in flight must still count as unsaved.
-    session.baseline = composeFrom({ ...form, pubDateOriginal: pubOriginal, pubDate: toLocalInput(pubOriginal) }, session.original, {
-      now: new Date(0),
-      stamp: false,
-    });
-    if (ui.pubDate.value === form.pubDate) ui.pubDate.value = toLocalInput(pubOriginal);
-    ui.pubDate.dataset["original"] = pubOriginal;
-    ui.slug.value = idOf(target);
-    session.slugTouched = true;
-    ui.deleteBtn.hidden = false;
-    ui.touchUpdatedWrap.hidden = false;
-    ui.editorHeading.textContent = "글 수정";
-    updateEditorChrome();
-    renderPending();
-
-    const isDraft = form.draft;
-    const url = `${SITE_BASE}/${idOf(target)}/`;
-    if (commitSha) void watchDeploy(commitSha, isDraft ? null : url);
-    const typedMeanwhile = isDirty();
-    setStatus(
-      ui.editorStatus,
-      `${created ? "만들었습니다" : "저장했습니다"}. ${isDraft ? "초안이라 사이트에는 보이지 않습니다." : `배포가 끝나면 ${url} 에 반영됩니다.`}` +
-        (typedMeanwhile ? " 저장하는 동안 고친 내용은 아직 저장되지 않았습니다." : ""),
-      "success",
-    );
-    refreshEditor();
+    await adoptCommit(session, submission);
+    if (commitSha) void watchDeploy(commitSha, form.draft ? null : `${SITE_BASE}/${idOf(target)}/`);
+    announceSaved(created, submission);
   } catch (error) {
     handleError(error, ui.editorStatus);
   } finally {
@@ -1464,7 +1573,7 @@ async function remove() {
       return !others.some((text) => text.includes(url));
     });
     await client.commit(`Delete: ${title}`, { additions: [], deletions: [path, ...images] }, [{ path, sha: session.sha }]);
-    clearAutosave(path);
+    for (const saved of readAutosaves(path)) removeAutosave(saved.key);
     openTicket++;
     editor = null;
     await openList();
@@ -1488,9 +1597,9 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("beforeunload", (event) => {
+  autosave();
   if (isDirty()) event.preventDefault();
 });
-
 
 async function openPreview() {
   let modules;
@@ -1508,30 +1617,7 @@ async function openPreview() {
 
   // CJK-friendly emphasis, as in the build: **굵게(bold)**는 is bold.
   const marked = new Marked({ gfm: true }, markedCjkFriendly());
-  marked.use({
-    extensions: [
-      {
-        name: "mathBlock",
-        level: "block",
-        start: (src: string) => src.indexOf("$$"),
-        tokenizer(src: string) {
-          const match = src.match(/^\$\$\s*\n?([\s\S]+?)\n?\s*\$\$(?:\n|$)/);
-          return match ? { type: "mathBlock", raw: match[0], text: match[1] ?? "" } : undefined;
-        },
-        renderer: (token) => displayMath(String(token["text"]), tex(String(token["text"]), true)),
-      },
-      {
-        name: "mathInline",
-        level: "inline",
-        start: (src: string) => src.indexOf("$"),
-        tokenizer(src: string) {
-          const match = src.match(/^\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/);
-          return match ? { type: "mathInline", raw: match[0], text: match[1] ?? "" } : undefined;
-        },
-        renderer: (token) => tex(String(token["text"]), false),
-      },
-    ],
-  });
+  marked.use({ extensions: mathExtensions(tex) });
 
   const source = previewSource(ui.body.value);
   let html = await marked.parse(source.markdown);
@@ -1563,7 +1649,7 @@ function errorMessage(error: unknown): string {
 function handleError(error: unknown, target: HTMLElement) {
   // Whatever went wrong, make sure the latest text is in the autosave now
   // rather than after the debounce: the author may reload next.
-  if (editor && isDirty()) writeAutosave(editor.path, composePost().text);
+  const kept = autosave();
   if (error instanceof GitHubError && error.isAuth) {
     // Keep the editor (and images not yet uploaded): signing in again
     // returns to it.
@@ -1573,7 +1659,9 @@ function handleError(error: unknown, target: HTMLElement) {
     return;
   }
   let hint = "";
-  if (error instanceof GitHubError && error.isConflict) {
+  if (!kept) {
+    hint = ` ${AUTOSAVE_FAILED}`;
+  } else if (error instanceof GitHubError && error.isConflict) {
     hint = " 작성 내용은 이 브라우저에 자동 저장되어 있으니, 목록에서 다시 열어 비교해 주세요.";
   } else if (error instanceof GitHubError && error.status === 403 && target === ui.editorStatus && error.message.startsWith("권한이 없습니다")) {
     hint = " 토큰에 Contents: Read and write 권한이 있는지 확인하세요.";
