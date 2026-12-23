@@ -11,6 +11,7 @@ import {
   toOffsetIsoString,
   type Finding,
 } from "@/lib/post-rules";
+import { checkSiteLinks, type SiteLink } from "@/lib/links";
 import { getReadingMinutes } from "@/lib/reading-time";
 import { bytesToBase64 } from "@/lib/encoding";
 import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddition, type RemoteFile } from "./github";
@@ -276,6 +277,8 @@ ui.logoutBtn.addEventListener("click", signOut);
 
 interface PostSummary {
   file: RemoteFile;
+  /** Its address: /blog/<id>/. */
+  id: string;
   title: string;
   pubDate: string;
   tags: string[];
@@ -294,12 +297,20 @@ function summarize(file: RemoteFile): PostSummary {
   }
   return {
     file,
+    id: postIdFromPath(file.name, data["slug"]),
     title: typeof data["title"] === "string" ? data["title"] : file.name,
     pubDate: typeof data["pubDate"] === "string" ? data["pubDate"] : "",
     tags: Array.isArray(data["tags"]) ? data["tags"].map(String) : [],
     draft: data["draft"] === true,
     findings: auditPost(file.text, { base: SITE_BASE }),
   };
+}
+
+function setPosts(files: readonly RemoteFile[]) {
+  posts = files
+    .filter((file) => /\.mdx?$/.test(file.name) && !file.name.startsWith("_"))
+    .map(summarize)
+    .sort((a, b) => b.pubDate.localeCompare(a.pubDate));
 }
 
 async function openList() {
@@ -309,10 +320,7 @@ async function openList() {
   ui.postList.replaceChildren();
   try {
     const files = await client.listFiles(REPO.contentDir);
-    posts = files
-      .filter((file) => /\.mdx?$/.test(file.name) && !file.name.startsWith("_"))
-      .map(summarize)
-      .sort((a, b) => b.pubDate.localeCompare(a.pubDate));
+    setPosts(files);
     setStatus(ui.listStatus, posts.length ? `${posts.length}개의 글` : "");
     releaseAutosaves(files.map((file) => file.path));
     renderDraftBanner();
@@ -1444,6 +1452,22 @@ function announceSaved(created: boolean, { form, target }: Submission) {
   refreshEditor();
 }
 
+/**
+ * Links to posts of this blog that aren't published. `own` is the post being
+ * published, which may link to itself. Images are checked by missingFiles().
+ */
+async function linkFindings(github: GitHubClient, links: readonly SiteLink[], own: string | null, draft: boolean): Promise<Finding[]> {
+  const check = () => {
+    const published = posts.filter((post) => !post.draft).map((post) => post.id);
+    return checkSiteLinks(links, { posts: new Map([...published, ...(own ? [idOf(own)] : [])].map((id) => [id, null])), draft });
+  };
+  const found = check();
+  if (!hasErrors(found)) return found;
+  // The list may be older than a post published elsewhere.
+  setPosts(await github.listFiles(REPO.contentDir));
+  return check();
+}
+
 async function save() {
   if (!client || !editor || saving) return;
   // Lock first, before anything awaits: the editor can't be left (or a
@@ -1476,9 +1500,10 @@ async function save() {
     if (!hasErrors(findings)) {
       // The checks that need the real parser (MDX syntax and {…}, TeX that
       // KaTeX rejects, markup that would show literally). Loaded lazily.
-      const { checkContent } = await loadModule(() => import("@/lib/content-check"), "점검 모듈");
+      const { inspectContent } = await loadModule(() => import("@/lib/content-check"), "점검 모듈");
       const { body, bodyStartLine } = parsePost(text);
-      findings.push(...(await checkContent(body, { lineOffset: bodyStartLine - 1, mdx: target.endsWith(".mdx"), base: SITE_BASE })));
+      const content = await inspectContent(body, { lineOffset: bodyStartLine - 1, mdx: target.endsWith(".mdx"), base: SITE_BASE, draft: form.draft });
+      findings.push(...content.findings, ...(await linkFindings(github, content.links, form.draft ? null : target, form.draft)));
     }
     if (editor !== session) return;
     if (hasErrors(findings)) {

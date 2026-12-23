@@ -95,7 +95,7 @@ const REWRITES = new RegExp(
  */
 export function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
   const attr = (attrs: string, name: string) => {
-    const match = attrs.match(new RegExp(`\\b${name}=(?:"([^"]*)"|'([^']*)')`));
+    const match = attrs.match(new RegExp(`\\b${name}=(?:\\{\\s*)?(?:"([^"]*)"|'([^']*)')`));
     return match?.[1] ?? match?.[2] ?? "";
   };
   const escapeAttr = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);

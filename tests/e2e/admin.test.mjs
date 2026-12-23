@@ -1198,6 +1198,28 @@ describe("admin", () => {
     assert.doesNotMatch(commits[0].text, /^updatedDate:/m);
   });
 
+  it("blocks publishing links to posts that aren't there, but not saving a draft", async () => {
+    const long = ["## 하나", "가".repeat(400), "## 둘", "나".repeat(400), "## 셋", "[자기 글](/blog/eureka/), [다른 글](/blog/later/) ".repeat(9)].join("\n\n");
+    await openPost(page);
+    await page.fill("#ed-body", long);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 1, "a draft may link ahead");
+
+    await page.check("#ed-verified");
+    await page.uncheck("#ed-draft");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "점검 오류" }).waitFor();
+    assert.match(await page.locator("#audit-list").textContent(), /\/blog\/later\//);
+    assert.equal(pushes.length, 1);
+
+    // Published from another device meanwhile: the stale list doesn't block it.
+    repo.set(`${DIR}/later.mdx`, { text: KOREAN_POST.replace("draft: true", "draft: false"), sha: "sha-later" });
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 2);
+  });
+
   it("previews $$ the way the build reads it", async () => {
     await openPost(page);
     await page.fill("#ed-body", "본문 $$E = mc^2$$ 안의 식.\n\n$$E = mc^2$$\n\n문단 바로 뒤\n$$\nx^2\n$$\n");

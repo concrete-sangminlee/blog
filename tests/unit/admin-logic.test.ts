@@ -157,6 +157,7 @@ describe("previewSource", () => {
   });
 
   it("escapes component attributes", () => {
+    assert.match(previewSource('<Figure src={"/a.png"} alt="a" caption={"그림 1. 보"} />').markdown, /id="fig-1"><img src="\/a.png".*<figcaption>그림 1\. 보</);
     const { markdown } = previewSource('<Figure src="/a.png" alt="a<b" caption="x & y" />');
     assert.match(markdown, /alt="a&lt;b"/);
     assert.match(markdown, /<figcaption>x &amp; y<\/figcaption>/);
