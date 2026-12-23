@@ -66,11 +66,12 @@ async function resolveFile(urlPath) {
 
 const decode = (value) =>
   value
-    .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+    .replace(/&gt;/g, ">")
+    // Astro writes & and quotes as &#38; and &#39;, Markdown as &#x26; and &#x22;.
+    .replace(/&#(?:x([\da-f]{1,5})|(\d{1,6}));/gi, (_, hex, dec) => String.fromCodePoint(hex ? parseInt(hex, 16) : dec))
+    .replace(/&amp;/g, "&");
 
 // Elements whose content is text to the browser, not markup.
 const RAW_TEXT = new Set(["script", "style", "title", "textarea"]);
@@ -88,7 +89,8 @@ function parseTags(html) {
   const attribute = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
   for (let match = open.exec(html); match; match = open.exec(html)) {
     if (!match[1]) {
-      const end = html.indexOf("-->", open.lastIndex);
+      // From inside the opening dashes: "<!-->" is already a whole comment.
+      const end = html.indexOf("-->", open.lastIndex - 2);
       if (end !== -1) open.lastIndex = end + 3;
       continue;
     }

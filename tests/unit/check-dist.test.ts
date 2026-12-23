@@ -62,9 +62,9 @@ describe("check-dist: markup shown as code", () => {
     passes(`<button data-code='<img src="x.png"><a id="x" id="x">'></button>`);
   });
 
-  it("ignores comments and script, style and title text", () => {
+  it("ignores comments and script, style and textarea text", () => {
     passes('<!-- <img src="x.png"> --><script>const s = \'<img src="x.png">\';</script>');
-    passes('<style>/* <h1> */</style><svg><title><h1></title></svg>');
+    passes('<style>/* <h1> */</style><textarea><h1></textarea>');
   });
 });
 
@@ -86,8 +86,16 @@ describe("check-dist: real markup", () => {
     reports(/broken href: nope/, '<p class=a"b>c</p><a href="nope">x</a>');
   });
 
+  it("reads & in an address however it is escaped", () => {
+    for (const amp of ["&", "&amp;", "&#38;", "&#x26;"]) {
+      passes(`<a href="/blog/?a=1${amp}b=2#yes">x</a><p id="yes"></p>`);
+      reports(/missing #no$/m, `<a href="/blog/?a=1${amp}b=2#no">x</a>`);
+    }
+  });
+
   it("goes on after a script, a comment and an empty svg title", () => {
     reports(/broken href: nope/, '<script>1</script><!-- c --><svg><title/></svg><a href="nope">x</a><svg><title>t</title></svg>');
+    reports(/broken href: nope/, '<!--><a href="nope">x</a><!-- c -->');
   });
 
   it("reports images without alt or size", () => {

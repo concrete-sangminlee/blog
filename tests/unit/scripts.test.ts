@@ -21,9 +21,11 @@ function run(command: string, args: string[], env: Record<string, string> = {}) 
 
 describe("check:links", { concurrency: true }, () => {
   const server = createServer((request, response) => {
-    // /<HEAD status>/<GET status>
+    // /<HEAD status>/<GET status>; "drop" closes the connection.
     const [, head, get] = (request.url ?? "").split("/");
-    response.writeHead(Number(request.method === "HEAD" ? head : get)).end();
+    const answer = request.method === "HEAD" ? head : get;
+    if (answer === "drop") request.socket.destroy();
+    else response.writeHead(Number(answer)).end();
   });
   let origin = "";
   before(async () => {
@@ -44,7 +46,7 @@ describe("check:links", { concurrency: true }, () => {
   ];
 
   it("asks GET whenever HEAD fails", async () => {
-    for (const head of [400, 404, 405, 500, 501]) {
+    for (const head of [400, 404, 405, 500, 501, "drop"]) {
       const { code, output } = await checkLink(`${origin}/${head}/200`);
       assert.match(output, /External links OK: 1\/1/, `HEAD ${head}`);
       assert.equal(code, 0);
@@ -60,24 +62,26 @@ describe("check:links", { concurrency: true }, () => {
   });
 
   it("warns when the connection times out", async () => {
-    for (const reason of ["UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT"]) {
+    // At once, because the script waits between its two attempts.
+    await Promise.all(["UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT"].map(async (reason) => {
       const { code, output } = await checkLink("https://example.com/", failWith(reason));
       assert.match(output, /Unverifiable[^]*\(timeout\)/);
       assert.equal(code, 0);
-    }
+    }));
   });
 
   it("still fails on links that are gone", async () => {
-    for (const [link, detail, nodeArgs] of [
+    const cases: [string, string, string[]?][] = [
       [`${origin}/404/404`, "404"],
       [`${origin}/410/410`, "410"],
       [`${origin}/500/500`, "HTTP 500"],
       ["https://example.com/", "ENOTFOUND", failWith("ENOTFOUND")],
-    ] as [string, string, string[]?][]) {
+    ];
+    await Promise.all(cases.map(async ([link, detail, nodeArgs]) => {
       const { code, output } = await checkLink(link, nodeArgs);
       assert.match(output, new RegExp(`Broken external links:[^]*\\(${detail}\\)`));
       assert.equal(code, 1);
-    }
+    }));
   });
 });
 

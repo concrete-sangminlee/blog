@@ -53,9 +53,10 @@ async function check(url) {
   let last = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      // HEAD first; many servers mishandle it, so any error is GET's to confirm.
-      let status = await request(url, "HEAD");
-      if (status >= 400) status = await request(url, "GET");
+      // HEAD first; many servers mishandle it, answer it with an error or drop
+      // the connection, so only GET can call a link broken.
+      let status = await request(url, attempt === 0 ? "HEAD" : "GET");
+      if (attempt === 0 && status >= 400) status = await request(url, "GET");
       if (status < 400) return { result: "ok", detail: status };
       if (status === 404 || status === 410) return { result: "broken", detail: status };
       // 999 is LinkedIn's answer to robots.
