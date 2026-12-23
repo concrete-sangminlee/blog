@@ -249,6 +249,11 @@ async function reopenAfterReload(page) {
 /** Longer than the editor's autosave delay. */
 const AUTOSAVED = 1000;
 
+/** Opening an editor ends by focusing the title; text typed before that lands there. */
+async function editorReady(page) {
+  await page.locator("#ed-title:focus").waitFor();
+}
+
 async function openPost(page, index = 0) {
   await page.locator(".post-open").nth(index).click();
   await page.locator("#view-editor:not([hidden])").waitFor();
@@ -966,6 +971,7 @@ describe("admin", () => {
         await page.locator("#choice-dialog[open]").waitFor();
         await page.click("#choice-later");
       }
+      await editorReady(page);
       await page.fill("#ed-title", title);
       await page.fill("#ed-body", body);
       await page.waitForTimeout(AUTOSAVED);
@@ -997,6 +1003,7 @@ describe("admin", () => {
     await page.waitForTimeout(AUTOSAVED);
     await reopenAfterReload(page);
     await page.click("#choice-later");
+    await editorReady(page);
     await page.fill("#ed-desc", "나중에를 고른 뒤 설명만 고쳐서 저장하는 경우입니다.");
     await page.fill("#ed-slug", "eureka-moment"); // the autosave follows a rename
     await page.waitForTimeout(AUTOSAVED);
