@@ -559,6 +559,62 @@ describe("fixture site in a browser", () => {
     await noJs.context().close();
   });
 
+  it("wraps a long unbroken word in the phone TOC and in title-and-date rows", async () => {
+    const title = "F.scaled_dot_product_attention과 FlashAttention 비교";
+    const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // Right edges of the row's parts, and of the row itself.
+    const edges = (page, row, parts) =>
+      page.evaluate(
+        ([row, parts]) => {
+          const right = (el) => Math.round(el.getBoundingClientRect().right);
+          const box = document.querySelector(row);
+          return { row: right(box), parts: [...box.querySelectorAll(parts)].map(right) };
+        },
+        [row, parts],
+      );
+    const inside = (e, what) => assert.ok(e.parts.length > 0 && e.parts.every((x) => x <= e.row), `${what}: parts end at ${e.parts}, the row at ${e.row}`);
+
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 360, height: 740 } });
+    await page
+      .locator(".toc-inline .toc-link")
+      .first()
+      .evaluate((a) => (a.textContent = "1.1 compute_equivalent_rectangular_stress_block_depth_for_doubly_reinforced_section"));
+    await page.locator(".toc-inline summary").click();
+    await page.locator(".toc-inline[open]").waitFor();
+    inside(await edges(page, ".toc-inline", ".toc-link"), "open TOC");
+    assert.ok((await sideways(page)) <= 0, "the open TOC does not widen the page");
+    await page.locator(".related-name").first().evaluate((el, text) => (el.textContent = text), title);
+    inside(await edges(page, ".related-link", ".related-name, .related-date"), "related post");
+    assert.ok((await sideways(page)) <= 0, "a related title does not widen the page");
+    await page.context().close();
+
+    const { page: missing } = await open("/blog/nope/", { viewport: { width: 320, height: 740 } });
+    await missing.locator(".recent a").first().evaluate((el, text) => (el.textContent = text), title);
+    inside(await edges(missing, ".recent li", "a, time"), "recent post on the 404 page");
+    assert.ok((await sideways(missing)) <= 0, "a recent title does not widen the page");
+    await missing.context().close();
+
+    // The archive rows need an eleventh post and the fixture has four, so
+    // build one row as posts.astro would, inside that page's style scope.
+    const { page: list } = await open("/blog/posts/", { viewport: { width: 320, height: 740 } });
+    const display = await list.evaluate((text) => {
+      const cards = document.querySelector("main .space-y-1");
+      const scope = [...cards.attributes].find((a) => a.name.startsWith("data-astro-cid-")).name;
+      const ul = document.createElement("ul");
+      ul.className = "archive-list";
+      const li = ul.appendChild(document.createElement("li"));
+      li.appendChild(document.createElement("time")).textContent = "3월 2일";
+      li.appendChild(document.createElement("a")).textContent = text;
+      for (const el of [ul, ...ul.querySelectorAll("*")]) el.setAttribute(scope, "");
+      cards.after(ul);
+      return getComputedStyle(li).display;
+    }, "scaled_dot_product_attention 구현 비교");
+    assert.equal(display, "flex", "the row is styled as an archive row");
+    inside(await edges(list, ".archive-list li", "a, time"), "archive row");
+    assert.ok((await sideways(list)) <= 0, "an archive title does not widen the page");
+    await list.context().close();
+  });
+
   it("highlights the TOC entry the reader clicked, even at the bottom of a tall page", async () => {
     const { page } = await open("/blog/attention-basics/", { viewport: { width: 1024, height: 1366 } });
     const slugs = await page.locator(".toc-sticky [data-toc-slug]").evaluateAll((links) => links.map((a) => a.dataset.tocSlug));
