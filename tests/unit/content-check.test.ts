@@ -350,3 +350,74 @@ describe("checkContent: number links", () => {
     }
   });
 });
+
+describe("stray dollar signs", () => {
+  const strays = async (body: string) =>
+    (await checkContent(body)).filter((f) => f.rule === "stray-dollar");
+
+  it("flags two prices in one paragraph (remark-math would eat them)", async () => {
+    assert.equal((await strays("GPU 대여비는 시간당 $2에서 $3 정도다.")).length, 1);
+    assert.equal((await strays("입력은 $3,\n출력은 $15이다.")).length, 1, "soft line breaks stay in the paragraph");
+  });
+
+  it("accepts math, escaped dollars and lone prices", async () => {
+    assert.deepEqual(await strays("응력 $\\sigma$ 와 변형률 $\\varepsilon$ 의 관계"), []);
+    assert.deepEqual(await strays("시간당 \\$2에서 \\$3 정도다."), []);
+    assert.deepEqual(await strays("가격은 $5 이다.\n\n다른 문단은 $7 이다."), []);
+    assert.deepEqual(await strays("```bash\necho $HOME $PATH\n```"), []);
+  });
+});
+
+describe("stray dollar signs: contexts remark-math treats separately", () => {
+  const strays = async (body: string) =>
+    (await checkContent(body)).filter((f) => f.rule === "stray-dollar");
+
+  it("does not flag prices in separate list items or table cells", async () => {
+    assert.deepEqual(await strays("- 사과 $5\n- 배 $10"), []);
+    assert.deepEqual(await strays("1. 사과 $5\n2. 배 $10"), []);
+    assert.deepEqual(await strays("| 품목 | 가격 |\n| --- | --- |\n| 사과 | $5 |\n| 배 | $10 |"), []);
+  });
+
+  it("ignores code in blockquotes, nested lists and indented blocks", async () => {
+    assert.deepEqual(await strays("> ```bash\n> echo $HOME $PATH\n> ```"), []);
+    assert.deepEqual(await strays("1. 환경 변수를 확인한다.\n\n    ```bash\n    echo $HOME $PATH\n    ```"), []);
+    assert.deepEqual(await strays("코드:\n\n    echo $HOME $PATH\n"), []);
+  });
+
+  it("ignores link targets and HTML comments", async () => {
+    assert.deepEqual(await strays("[검색](https://x.com/?a=$1&b=$2)"), []);
+    assert.deepEqual(await strays("<!-- TODO $5 and $10 -->"), []);
+  });
+
+  it("still flags two prices inside one list item or one cell", async () => {
+    assert.equal((await strays("- 시간당 $2에서 $3")).length, 1);
+    assert.equal((await strays("| 요금 |\n| --- |\n| $2에서 $3 |")).length, 1);
+  });
+});
+
+describe("stray dollar signs: read from the parsed post", () => {
+  const strays = async (body: string, mdx = false) => (await rules(body, mdx)).filter((rule) => rule.endsWith("stray-dollar"));
+
+  it("flags a price that swallows the text up to the next formula", async () => {
+    for (const body of ["추론 비용은 100만 토큰에 $5이고, 이때 배치 크기는 $n$이다.", "비용($)과 수식 $x$를 같이 쓴다.", "- 온도 $T$, 가격 ($/kWh)과 $P$", "값은 $3~$15 사이다.", "## 비용 $2에서 $3"]) {
+      assert.deepEqual(await strays(body), ["error:stray-dollar"], body);
+    }
+  });
+
+  it("accepts a TeX symbol before a number, and a price after a formula", async () => {
+    for (const body of ["주철근은 $\\phi$25, 띠철근은 $\\phi$10을 썼다.", "오차는 $\\pm$5 mm, $\\approx$3배", "배치 $n$은 $5이다.", "$변위 = x$ 와 $y$", "$$E = mc^2$$ 와 $x$"]) {
+      assert.deepEqual(await strays(body), [], body);
+    }
+  });
+
+  it("leaves dollars alone where math is never parsed", async () => {
+    assert.deepEqual(await strays("<table><tr><td>$3</td><td>$15</td></tr></table>"), []);
+    assert.deepEqual(await strays('<Figure src="/blog/a.png" alt="비용" caption="그림 1. 비용 ($3에서 $15)" />', true), []);
+    assert.deepEqual(await rules('<Callout title="비용 $3 vs $15">\n본문\n</Callout>', true), []);
+  });
+
+  it("warns that a caption or title doesn't draw math", async () => {
+    assert.deepEqual(await rules('<Figure src="/blog/a.png" alt="보" caption="그림 1. $E$와 $I$" />', true), ["warning:literal-markup"]);
+    assert.deepEqual(await rules('<Callout title="$E$란">\n본문\n</Callout>', true), ["warning:literal-markup"]);
+  });
+});

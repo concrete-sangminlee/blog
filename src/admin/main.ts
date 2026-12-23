@@ -804,6 +804,8 @@ async function openEditor(path: string | null) {
         const restored = restoreAutosave(saved, remote);
         fillForm(restored.data, restored.body);
         editor.remoteBody = restored.remoteBody;
+        // No file to take the fields without an input from (series, …).
+        if (!remote) editor.original = { ...restored.data, draft: true };
         if (restored.remoteBody !== null) {
           setStatus(
             ui.editorStatus,
@@ -1389,17 +1391,20 @@ function outcomeUnknown(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof GitHubError && (error.isTimeout || error.status >= 500));
 }
 
-/** Whether GitHub now holds exactly what was sent. The network may only just be coming back, so a failed read is retried. */
+/**
+ * Whether GitHub now holds exactly what was sent. The network may only just
+ * be coming back, so a failed read is retried; if none succeeds this throws,
+ * because "can't tell" must not be taken for "no".
+ */
 async function landed(github: GitHubClient, { target, text }: Submission): Promise<boolean> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+  for (let attempt = 1; ; attempt++) {
     try {
       return (await github.getFile(target))?.text === text;
-    } catch {
-      /* try again */
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
     }
   }
-  return false;
 }
 
 /** The commit is on GitHub: make it the base the editor goes on from. */

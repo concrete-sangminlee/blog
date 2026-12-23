@@ -1076,6 +1076,9 @@ describe("admin", () => {
     await page.locator("#editor-status", { hasText: "불러왔습니다" }).waitFor();
     assert.equal((await page.inputValue("#ed-body")).trim(), "지운 글에 쓰던 문단.");
     assert.equal(await page.inputValue("#ed-slug"), "eureka");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.match(commits[0].text, /^series: "?발견 시리즈"?$/m, "fields the form doesn't show survive");
   });
 
   it("autosaves the last words when the page is closed right after typing", async () => {
@@ -1174,8 +1177,12 @@ describe("admin", () => {
     await page.click("#save-btn");
     await page.locator('#editor-status[data-tone="error"]').waitFor();
     assert.equal(pushes.length, 1);
-    offline = false;
     await page.fill("#ed-body", "처음 저장한 본문. 그 뒤에 이어 쓴 문장.");
+    // Still offline: this failure must not make it forget the first save.
+    await page.click("#save-btn");
+    await page.locator("#save-btn:not([disabled])").waitFor();
+    await page.locator('#editor-status[data-tone="error"]').waitFor();
+    offline = false;
     await page.click("#save-btn");
     await page.locator('#editor-status[data-tone="success"]').waitFor();
     assert.equal(pushes.length, 2);

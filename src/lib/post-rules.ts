@@ -224,17 +224,23 @@ export function maskCode(body: string): { prose: string; unclosedFenceLine: numb
   return { prose: out.join("\n"), unclosedFenceLine: unclosed ? unclosed.line : null };
 }
 
+/**
+ * Inline math as an author means it: no spaces inside the "$", and a digit
+ * after the closing one only if the formula has TeX (`$\phi$16`, not "$3~$15").
+ */
+export const INLINE_MATH = /(?<![\\$])\$(?!\s)(?:[^$\n]*?\\[a-zA-Z][^$\n]*?(?<!\s)\$|[^$\n]+?(?<!\s)\$(?!\d))/;
+
 /** Strip math so `$...$` / `$$...$$` don't count as prose or trip rules. */
 function maskMath(prose: string): string {
   return prose
     .replace(/\$\$[\s\S]*?\$\$/g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/g, (m) => " ".repeat(m.length));
+    .replace(new RegExp(INLINE_MATH, "g"), (m) => " ".repeat(m.length));
 }
 
 /** True when the body uses `$...$` / `$$...$$` math outside of code. */
 export function hasMathSyntax(body: string): boolean {
   const { prose } = maskCode(body);
-  return /\$\$[\s\S]+?\$\$/.test(prose) || /(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/.test(prose);
+  return /\$\$[\s\S]+?\$\$/.test(prose) || INLINE_MATH.test(prose);
 }
 
 function asString(value: unknown): string | null {
@@ -456,55 +462,10 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       const url = match[1] ?? match[2] ?? "";
       if (url.startsWith("//")) continue;
       if (url !== base && !url.startsWith(`${base}/`)) {
-        add("error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
+        add(isDraft ? "warning" : "error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
       }
     }
   });
-
-  // remark-math pairs ANY two "$" in a paragraph, so "$2에서 $3" renders
-  // "2에서 " as math and the dollar signs vanish. Math this audit already
-  // recognised was masked above; whatever "$" remain are prices or typos.
-  // Each list item and each table cell is its own inline context; link
-  // destinations and autolinks are never parsed as math.
-  const dollarText = prose
-    .split("\n")
-    .map((line) =>
-      line
-        .replace(/\]\([^)]*\)/g, "]()")
-        .replace(/<https?:[^>]*>/g, " ")
-        .replace(/https?:\/\/\S+/g, " ")
-        .replace(/^(?:[ \t]*>)+/, ""),
-    );
-  let paragraphStart = -1;
-  let dollars = 0;
-  const countDollars = (text: string) => (text.match(/(?<!\\)\$/g) ?? []).length;
-  const report = (line: number) =>
-    add(
-      "error",
-      line + 1 + offset,
-      "stray-dollar",
-      '한 문단에 "$"가 두 개 이상이면 그 사이가 수식으로 읽혀 사라집니다. 달러 기호는 \\$로 쓰고, 인라인 수식은 $x$처럼 한 줄에 쓰세요',
-    );
-  const flushParagraph = () => {
-    if (dollars >= 2) report(paragraphStart);
-    paragraphStart = -1;
-    dollars = 0;
-  };
-  dollarText.forEach((line, index) => {
-    if (line.trim() === "" || /^#{1,6}\s/.test(line)) {
-      flushParagraph();
-      return;
-    }
-    if (/^\s*\|/.test(line)) {
-      flushParagraph();
-      if (line.split("|").some((cell) => countDollars(cell) >= 2)) report(index);
-      return;
-    }
-    if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]/.test(line)) flushParagraph();
-    if (paragraphStart < 0) paragraphStart = index;
-    dollars += countDollars(line);
-  });
-  flushParagraph();
 
   if (data["math"] !== true && hasMathSyntax(body)) {
     add("warning", 0, "math", "본문에 $…$ 수식이 있는데 math: true가 아닙니다(수식 스타일은 자동으로 불러오지만, 표시해 두면 의도가 분명해집니다)");

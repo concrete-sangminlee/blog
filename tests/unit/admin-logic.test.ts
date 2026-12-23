@@ -108,9 +108,10 @@ describe("autosave records", () => {
   it("offers the autosaves of a post that is gone from GitHub as new posts", () => {
     storeAutosave(autosaveKey(path, "x"), { text: "지운 글", at: 3, slug: "a" });
     stored.set("blog-admin:autosave:src/content/blog/b.mdx", JSON.stringify({ text: "옛 버전", at: 2 }));
+    stored.set("blog-admin:autosave:src/content/blog/d.mdx", JSON.stringify({ text: "옛 버전 둘", at: 1 }));
     storeAutosave(autosaveKey("src/content/blog/c.mdx", "x"), { text: "있는 글", at: 1 });
     releaseAutosaves(["src/content/blog/c.mdx"]);
-    assert.deepEqual(readAutosaves(null).map((a) => [a.text, a.slug]), [["지운 글", "a"], ["옛 버전", undefined]]);
+    assert.deepEqual(readAutosaves(null).map((a) => [a.text, a.slug]), [["지운 글", "a"], ["옛 버전", undefined], ["옛 버전 둘", undefined]]);
     assert.deepEqual(readAutosaves("src/content/blog/c.mdx").map((a) => a.text), ["있는 글"]);
   });
 });
@@ -154,6 +155,14 @@ describe("previewSource", () => {
       { label: "b", text: "비" },
       { label: "a", text: "에이" },
     ]);
+  });
+
+  it("ends a code block opened on a list marker's line or inside a quote", () => {
+    for (const code of ["1. ```bash\n   npm i\n   ```\n2. 실행", "> ```\n> a\n> ```", "> ```\n> a"]) {
+      const { markdown, footnotes } = previewSource(`${code}\n\n본문[^1]\n\n[^1]: 각주\n`);
+      assert.equal(footnotes.length, 1, code);
+      assert.doesNotMatch(markdown, /\[\^1\]/, code);
+    }
   });
 
   it("escapes component attributes", () => {

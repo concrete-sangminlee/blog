@@ -100,7 +100,10 @@ export function renameAutosaves(from: { path: string; slug: string }, to: { path
  */
 export function releaseAutosaves(paths: readonly string[]) {
   for (const { post, id, saved } of records()) {
-    if (post !== "new" && !paths.includes(post)) moveAutosave(saved, autosaveKey(null, id));
+    if (post !== "new" && !paths.includes(post)) {
+      // Records of older versions all share one id.
+      moveAutosave(saved, autosaveKey(null, id === "old" ? crypto.randomUUID() : id));
+    }
   }
 }
 

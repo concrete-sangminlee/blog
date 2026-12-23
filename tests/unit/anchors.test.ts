@@ -22,6 +22,9 @@ describe("equationId", () => {
 describe("figureId", () => {
   it("numbers figures whose caption starts with the number", () => {
     assert.equal(figureId("그림 1. 단순보 처짐"), "fig-1");
+    assert.equal(figureId("그림 1(a). 하중"), "fig-1a");
+    assert.equal(figureId("Figure 2 (B) Load"), "fig-2b");
+    assert.equal(figureId("그림 1(계속)"), "fig-1");
     assert.equal(figureId("그림2 처짐"), "fig-2");
     assert.equal(figureId("Fig. 3-1 Mode shapes"), "fig-3-1");
     assert.equal(figureId("Figure 4b: detail"), "fig-4b");

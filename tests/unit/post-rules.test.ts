@@ -234,49 +234,7 @@ describe("post ids", () => {
   });
 });
 
-describe("stray dollar signs", () => {
-  const strays = (body: string) =>
-    auditPost(post(`${LONG_BODY}\n\n${body}`), { now: NOW }).filter((f) => f.rule === "stray-dollar");
-
-  it("flags two prices in one paragraph (remark-math would eat them)", () => {
-    assert.equal(strays("GPU 대여비는 시간당 $2에서 $3 정도다.").length, 1);
-    assert.equal(strays("입력은 $3,\n출력은 $15이다.").length, 1, "soft line breaks stay in the paragraph");
-  });
-
-  it("accepts math, escaped dollars and lone prices", () => {
-    assert.deepEqual(strays("응력 $\\sigma$ 와 변형률 $\\varepsilon$ 의 관계"), []);
-    assert.deepEqual(strays("시간당 \\$2에서 \\$3 정도다."), []);
-    assert.deepEqual(strays("가격은 $5 이다.\n\n다른 문단은 $7 이다."), []);
-    assert.deepEqual(strays("```bash\necho $HOME $PATH\n```"), []);
-  });
-});
-
-describe("stray dollar signs: contexts remark-math treats separately", () => {
-  const strays = (body: string) =>
-    auditPost(post(`${LONG_BODY}\n\n${body}`), { now: NOW }).filter((f) => f.rule === "stray-dollar");
-
-  it("does not flag prices in separate list items or table cells", () => {
-    assert.deepEqual(strays("- 사과 $5\n- 배 $10"), []);
-    assert.deepEqual(strays("1. 사과 $5\n2. 배 $10"), []);
-    assert.deepEqual(strays("| 품목 | 가격 |\n| --- | --- |\n| 사과 | $5 |\n| 배 | $10 |"), []);
-  });
-
-  it("ignores code in blockquotes, nested lists and indented blocks", () => {
-    assert.deepEqual(strays("> ```bash\n> echo $HOME $PATH\n> ```"), []);
-    assert.deepEqual(strays("1. 환경 변수를 확인한다.\n\n    ```bash\n    echo $HOME $PATH\n    ```"), []);
-    assert.deepEqual(strays("코드:\n\n    echo $HOME $PATH\n"), []);
-  });
-
-  it("ignores link targets and HTML comments", () => {
-    assert.deepEqual(strays("[검색](https://x.com/?a=$1&b=$2)"), []);
-    assert.deepEqual(strays("<!-- TODO $5 and $10 -->"), []);
-  });
-
-  it("still flags two prices inside one list item or one cell", () => {
-    assert.equal(strays("- 시간당 $2에서 $3").length, 1);
-    assert.equal(strays("| 요금 |\n| --- |\n| $2에서 $3 |").length, 1);
-  });
-
+describe("em dash", () => {
   it("does not flag an em dash inside a fenced block under a list item", () => {
     const found = auditPost(post(`${LONG_BODY}\n\n- 항목\n\n    \`\`\`\n    a — b\n    \`\`\``), { now: NOW });
     assert.ok(!found.some((f) => f.rule === "em-dash"));

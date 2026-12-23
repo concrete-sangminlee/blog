@@ -7,12 +7,12 @@ import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
 import { VFile } from "vfile";
 import { SITE } from "../data/site.config.ts";
 import { equationId, figureId, plainTag, TEX_TAG } from "./anchors.ts";
 import { decoded, hasFragment, PAGE_IDS, resolveSiteUrl, type SiteLink } from "./links.ts";
-import type { Finding } from "./post-rules.ts";
+import { INLINE_MATH, type Finding } from "./post-rules.ts";
 
 /**
  * Checks that need the real Markdown parser rather than line regexes: the
@@ -22,6 +22,7 @@ import type { Finding } from "./post-rules.ts";
  *
  * - .mdx: syntax MDX rejects, import/export and `{…}` that would run as
  *   JavaScript, unknown components and bad <Callout>/<Figure> props.
+ * - Prices whose "$" the parser pairs up as math.
  * - TeX that KaTeX can't render (the build would fail), TeX the parser
  *   drops, and `|` that splits a table's cells or drops them.
  * - Markup that didn't parse and would show literally (`**`, `~~`, an
@@ -199,6 +200,10 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       case "table":
         checkTable(node, body, add);
         break;
+      case "paragraph":
+      case "tableCell":
+        checkDollars(node, body, add);
+        break;
       case "text":
         checkLiteralMarkup(node, body, add);
         break;
@@ -212,6 +217,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
         }
         break;
       case "heading": {
+        checkDollars(node, body, add);
         const line = lines[(node.position?.start.line ?? 0) - 1] ?? "";
         // A plain "# title" line is reported by the line rules.
         if (node.depth === 1 && !/^ {0,3}#[ \t]+\S/.test(line)) {
@@ -402,6 +408,11 @@ function checkJsx({ name, node, attributes }: Tag, add: Add) {
   if (name === "Callout" && attributes.has("type") && !(CALLOUT_TYPES as readonly string[]).includes(attributes.get("type") ?? "")) {
     add("error", node, "mdx-component", `<Callout type>은 ${CALLOUT_TYPES.join(", ")} 중 하나여야 합니다`);
   }
+  const plain = name === "Figure" ? "caption" : name === "Callout" ? "title" : null;
+  if (plain && INLINE_MATH.test(attributes.get(plain) ?? "")) {
+    const advice = name === "Figure" ? 'caption에는 번호만 두고 수식이 든 설명은 <Figure …>와 </Figure> 사이에' : "수식은 <Callout> 안의 본문에";
+    add("warning", node, "literal-markup", `<${name}>의 ${plain}에 쓴 수식은 $까지 글자 그대로 나옵니다. ${advice} 쓰세요`);
+  }
   if (name === "Figure" || name === "img") {
     for (const required of name === "Figure" ? ["src", "alt"] : ["alt"]) {
       // A computed {…} value can't be checked statically; accept it.
@@ -469,6 +480,40 @@ function checkTable(table: Node, body: string, add: Add) {
   }
 }
 
+/**
+ * remark-math pairs any two "$" in a block, so "$2에서 $3" draws "2에서 "
+ * as a formula, and "$5이고 크기는 $n$" everything up to the "n".
+ */
+function checkDollars(block: Node, body: string, add: Add) {
+  const formulas: Node[] = [];
+  let loose = false;
+  visit(block as never, (node: Node) => {
+    const start = node.position?.start.offset ?? 0;
+    const end = node.position?.end.offset ?? 0;
+    if (node.type === "link" && body[start] !== "[") return SKIP; // a bare URL
+    if (node.type === "inlineMath" && !body.startsWith("$$", start)) formulas.push(node);
+    if (node.type === "text" && /(?<!\\)\$/.test(body.slice(start, end))) loose = true;
+    return undefined;
+  });
+  const price = formulas.find((node) => {
+    const end = node.position?.end.offset ?? 0;
+    const tex = body.slice((node.position?.start.offset ?? 0) + 1, end - 1);
+    return (
+      /^\s|\s$|\n/.test(tex) ||
+      (/\d/.test(body[end] ?? "") && !/\\[a-zA-Z]/.test(tex)) ||
+      (loose && hasProse(tex))
+    );
+  });
+  if (price) {
+    add("error", price, "stray-dollar", '한 문단에 "$"가 두 개 이상이면 그 사이가 수식으로 읽혀 사라집니다. 달러 기호는 \\$로 쓰고, 인라인 수식은 $x$처럼 한 줄에 쓰세요');
+  }
+}
+
+/** Korean outside \text{…}: more likely a sentence than a formula. */
+function hasProse(tex: string): boolean {
+  return HANGUL.test(tex.replace(/\\text\w*\{[^}]*\}/g, ""));
+}
+
 const BAR_ADVICE = "절댓값은 \\lvert x \\rvert, 조건부 확률은 \\mid로 쓰세요";
 
 /** The first formula in a table row that a bare "|" cuts in two. */
@@ -476,7 +521,7 @@ function splitMath(source: string): string | undefined {
   const text = source.replace(/(`+)(?:(?!\1)[^\n])*?\1/g, (code) => " ".repeat(code.length));
   // "비용($) | 절감($)", "US$ | A$" and "$5 | 3$" are currency, not a formula.
   const math = text.match(/(?<![\\$\w])\$(?![\s)\]*])[^$\n]+?(?<![\s(])\$(?!\d)/g) ?? [];
-  return math.find((tex) => /(?<!\\)\|/.test(tex) && !/^\$[\d.,]+\s*\|/.test(tex) && !HANGUL.test(tex.replace(/\\text\w*\{[^}]*\}/g, "")));
+  return math.find((tex) => /(?<!\\)\|/.test(tex) && !/^\$[\d.,]+\s*\|/.test(tex) && !hasProse(tex));
 }
 
 function checkLiteralMarkup(node: Node, body: string, add: Add) {

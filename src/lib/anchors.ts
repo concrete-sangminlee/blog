@@ -31,15 +31,15 @@ export function equationId(label: string): string | null {
   return id ? `eq-${id}` : null;
 }
 
-const FIGURE_NUMBER = /^\s*(?:그림|Fig(?:ure)?\.?)\s*(\d+(?:[.-]\d+)*[a-z]?)(?![\p{L}\p{N}])/iu;
+const FIGURE_NUMBER = /^\s*(?:그림|Fig(?:ure)?\.?)\s*(\d+(?:[.-]\d+)*)(?:([a-z])|\s*\(([a-z])\))?(?![\p{L}\p{N}])/iu;
 
 /**
  * Id for a figure whose caption starts with its number ("그림 2. …",
- * "Fig. 3-1 …"): `fig-2`, `fig-3-1`. Null for an unnumbered caption.
+ * "Fig. 3-1 …", "그림 1(a)."): `fig-2`, `fig-3-1`, `fig-1a`. Null for an unnumbered caption.
  */
 export function figureId(caption: string | undefined): string | null {
   const match = caption?.match(FIGURE_NUMBER);
-  return match?.[1] ? `fig-${match[1].toLowerCase()}` : null;
+  return match?.[1] ? `fig-${match[1]}${(match[2] ?? match[3] ?? "").toLowerCase()}` : null;
 }
 
 /** `\tag{…}` and `\tag*{…}` in TeX source (no nested braces). */

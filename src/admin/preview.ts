@@ -111,15 +111,19 @@ export function previewSource(markdown: string): { markdown: string; footnotes: 
     else runs.push({ code, lines: [line] });
   };
   let fence: string | null = null;
+  let quoted = false;
   for (const line of markdown.split("\n")) {
-    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+    const marker = /^(?:[ \t]*(?:>|(?:[-*+]|\d+[.)])[ \t]))*[ \t]*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+    if (fence && quoted && !/^\s*>/.test(line)) fence = null; // the quote ended
     if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
+      const text = (quoted ? line.replace(/^[\s>]+/, "") : line).trim();
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && text === marker) fence = null;
       add(true, line);
       continue;
     }
     if (marker) {
       fence = marker;
+      quoted = /^\s*>/.test(line);
       add(true, line);
       continue;
     }
