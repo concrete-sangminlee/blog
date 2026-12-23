@@ -140,6 +140,7 @@ describe("checkContent: active HTML that hides from a text search", () => {
       `<a href="java\tscript:void(${code})">글</a>`,
       '<svg><a xlink:href="javascript:1"><text>a</text></a></svg>',
       '<template shadowrootmode="open"><b onclick="1">a</b></template>',
+      '<svg><a><animate attributeName="href" to="javascript:1"></animate><text>a</text></a></svg>',
     ]) {
       assert.deepEqual(await rules(body), ["error:active-html"], body);
     }
@@ -227,6 +228,30 @@ describe("checkContent: content that would silently disappear", () => {
   });
 });
 
+describe("checkContent: tables", () => {
+  const table = (row: string, header = "| 항목 | 값 |") => `${header}\n|---|---|\n${row}`;
+
+  it("doesn't take currency signs in two cells for a formula", async () => {
+    assert.deepEqual(await rules(table("| 5 | 3 |", "| 비용($) | 절감($) |")), []);
+    for (const row of ["| 가격(US$) | 가격(A$) |", "| $5 | 3$ |", "| $1,200 | 1,300$ |", "| 원/$ | 엔/$ |", "| $5/m² | 총 7$ |"]) {
+      assert.deepEqual(await rules(table(row)), [], row);
+    }
+  });
+
+  it("finds a formula with | next to text, spaces or \\text", async () => {
+    for (const row of ["| 최대 $|M|$ |", "| $P(A | B)$ |", "| $\\text{최대}|M|$ |", "| ($|x|$) |"]) {
+      assert.deepEqual(await rules(table(row)), ["error:table-math"], row);
+    }
+  });
+
+  it("reports cells the page would drop and tables that aren't tables", async () => {
+    assert.deepEqual(await rules(table("| `a|b` | 또는 |")), ["error:table-cells"]);
+    assert.deepEqual(await rules(table("| 하나 | 둘 | |\n| `a\\|b` | 또는 |\n| 하나 |")), []);
+    assert.deepEqual(await rules(table("| 1 | 2 |", "| $|V|$ | 뜻 |")), ["error:table-cells"]);
+    assert.deepEqual((await checkContent(table("| 1 | 2 | 3 |"), { draft: true })).map((f) => f.severity), ["warning"]);
+  });
+});
+
 describe("checkContent: links and images check:dist would reject", () => {
   it("knows the ids headings get", async () => {
     for (const mdx of [false, true]) {
@@ -292,10 +317,25 @@ describe("checkContent: links and images check:dist would reject", () => {
     assert.deepEqual(found.map((f) => `${f.severity}:${f.rule}`).sort(), ["warning:anchor", "warning:image-size", "warning:trailing-slash"]);
   });
 
+  it("lets a draft keep every link except the image address that breaks its build", async () => {
+    const body = '[글](나중에) [다른](https://concrete-sangminlee.github.io/x/)\n\n<img src="a.png" alt="보">\n\n![보](b.png)';
+    const found = await checkContent(body, { draft: true });
+    assert.deepEqual(found.map((f) => `${f.severity}:${f.line}`), ["warning:1", "warning:1", "warning:3", "error:5"]);
+  });
+
+  it("doesn't count an id on a component, which the page never gets", async () => {
+    assert.deepEqual(await rules('<Figure id="beam" src="/blog/og/index.png" alt="보" />\n\n[보](#beam)', true), ["error:anchor"]);
+  });
+
+  it("gives no id list when some ids can't be known", async () => {
+    assert.equal((await inspectContent("$$\nx \\tag{$\\ast$}\n$$")).ids, null);
+    assert.equal((await inspectContent("a {", { mdx: true })).ids, null);
+  });
+
   it("lists links to other pages and the post's own ids", async () => {
     const report = await inspectContent("## 절\n\n[글](/blog/한글-글/#결과) ![그림](/blog/images/a.png) [외부](https://example.com/)", { lineOffset: 5 });
     assert.deepEqual(report.links.map(({ path, line }) => [path, line]), [["한글-글/", 8], ["images/a.png", 8]]);
-    assert.deepEqual([...report.ids], ["절"]);
+    assert.deepEqual([...(report.ids ?? [])], ["절"]);
   });
 });
 
@@ -304,6 +344,9 @@ describe("checkContent: number links", () => {
     for (const caption of ['{"그림 1. 처짐"}', "{`그림 1. 처짐`}"]) {
       assert.deepEqual(await rules(`<Figure src="/blog/og/index.png" alt="a" caption=${caption} />\n\n[그림 1](#fig-1)`, true), []);
     }
-    assert.deepEqual(await rules("$$\nx \\tag{3.1--2}\n$$\n\n[식](#eq-3.1-2)"), []);
+    for (const tag of ["3.1--2", "3.1–2"]) {
+      assert.deepEqual(await rules(`$$\nx \\tag{${tag}}\n$$\n\n[식](#eq-3.1-2)`), []);
+      assert.deepEqual(await rules(`$$\nx \\tag{${tag}}\n$$\n\n[식](#eq-3.1)`), ["error:anchor"]);
+    }
   });
 });

@@ -328,6 +328,8 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
       const url = String((image as Record<string, unknown>)["url"]);
       if (url.startsWith("/") && !url.startsWith("//") && url !== base && !url.startsWith(`${base}/`)) {
         add("error", 1, "base-path", `대표 이미지 주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 이미지가 나오지 않습니다(${base}${url})`);
+      } else if (!/^(?:\/|https?:\/\/)/.test(url)) {
+        add(data["draft"] === true ? "warning" : "error", 1, "image", `대표 이미지 주소 ${url}로는 이미지를 찾을 수 없습니다. ${base}/images/…처럼 ${base}/부터, 다른 사이트의 이미지는 https://부터 쓰세요`);
       }
     }
   }

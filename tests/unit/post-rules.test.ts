@@ -305,6 +305,16 @@ describe("dates that don't exist", () => {
   });
 });
 
+describe("cover image address", () => {
+  it("must be a full address or start with the base; a draft gets a warning", () => {
+    const found = (url: string, more: Record<string, unknown> = {}) =>
+      auditPost(post(LONG_BODY, { image: { url, alt: "보" }, ...more }), { now: NOW }).map((f) => `${f.severity}:${f.rule}`);
+    assert.deepEqual(found("images/beam.png"), ["error:image"]);
+    assert.deepEqual(found("images/beam.png", { draft: true }), ["warning:image"]);
+    for (const url of ["/blog/images/beam.png", "https://example.com/beam.png"]) assert.deepEqual(found(url), [], url);
+  });
+});
+
 describe("comments and indented headings", () => {
   it("ignores headings and em dashes in comments", () => {
     const body = `${LONG_BODY}\n\n<!--\n# 메모 — 나중에\n-->\n\n본문 <!-- 하나 — 둘 --> 끝`;

@@ -47,7 +47,7 @@ export const TEX_TAG = /\\tag\*?\s*\{([^{}]*)\}/g;
 
 /** True for a tag whose TeX is plain text, so its id is the same before and after KaTeX. */
 export function plainTag(label: string): boolean {
-  return /^[\p{L}\p{N}.\-\s]+$/u.test(label);
+  return /^[\p{L}\p{N}.\-–\s]+$/u.test(label);
 }
 
 /** A numbered equation or figure a post can link to. */

@@ -23,7 +23,7 @@ import type { Finding } from "./post-rules.ts";
  * - .mdx: syntax MDX rejects, import/export and `{…}` that would run as
  *   JavaScript, unknown components and bad <Callout>/<Figure> props.
  * - TeX that KaTeX can't render (the build would fail), TeX the parser
- *   drops, and `|` in a table's math (the table splits there first).
+ *   drops, and `|` that splits a table's cells or drops them.
  * - Markup that didn't parse and would show literally (`**`, `~~`, an
  *   image whose path has spaces, a footnote without a definition).
  * - Bare URLs that swallow the Korean particle after them.
@@ -59,8 +59,11 @@ export interface ContentReport {
   findings: Finding[];
   /** Links to other pages and files of this site; checkSiteLinks() checks them. */
   links: SiteLink[];
-  /** Every id in the post's body, for `/blog/<post>/#id` links from other posts. */
-  ids: ReadonlySet<string>;
+  /**
+   * Every id in the post's body, for `/blog/<post>/#id` links from other
+   * posts. Null when they can't all be known.
+   */
+  ids: ReadonlySet<string> | null;
 }
 
 export const MDX_COMPONENTS = ["Callout", "Figure"] as const;
@@ -124,7 +127,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       "mdx-syntax",
       `MDX 문법 오류입니다(${e.reason ?? e.message ?? String(error)}). .mdx에서는 HTML 주석을 {/* … */}로, 태그를 <br />처럼 닫아서, <주소> 대신 [글자](주소)로 쓰고, 글자 그대로의 < 나 { 앞에는 \\를 붙이세요`,
     );
-    return { findings, links, ids: new Set() };
+    return { findings, links, ids: null };
   }
 
   const lines = body.split("\n");
@@ -137,22 +140,23 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
     if (tag.jsx) checkJsx(tag, add);
     checkElement(tag, base, add);
 
-    const id = tag.attributes.get("id");
+    // <Callout> and <Figure> don't put an id="…" on the page.
+    const id = isComponent(tag) ? undefined : tag.attributes.get("id");
     if (id) anchors.claim(id, node, /^h[1-6]$/.test(tag.name) ? "절 제목의 주소" : "id");
     if (tag.name === "Figure") {
       const number = figureId(tag.attributes.get("caption"));
       if (number) anchors.claim(number, node, `그림 번호 ${number.slice(4)}`);
     }
 
-    for (const { url, attribute } of tagUrls(tag)) {
+    for (const url of tagUrls(tag)) {
       const target = resolveSiteUrl(url, base);
       if (target.kind === "section") anchors.link(target.id, node);
       if (target.kind === "page") links.push({ ...target, line: (node.position?.start.line ?? 0) + lineOffset });
       if (target.kind !== "problem") continue;
       // Astro resolves a relative Markdown image as a file next to the post
       // and stops the build, drafts included.
-      const breaksBuild = target.rule === "relative-url" && attribute === "src";
-      add(breaksBuild || target.rule === "base-path" ? "error" : "publish", node, target.rule, target.message);
+      const breaksBuild = target.rule === "relative-url" && tag.name === "img" && tag.attributes.has("datamarkdown");
+      add(breaksBuild ? "error" : "publish", node, target.rule, target.message);
     }
   });
 
@@ -192,8 +196,8 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       case "inlineMath":
         checkTex(node, false, add, anchors);
         break;
-      case "tableRow":
-        checkTableMath(node, body, add);
+      case "table":
+        checkTable(node, body, add);
         break;
       case "text":
         checkLiteralMarkup(node, body, add);
@@ -226,7 +230,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
 
   anchors.finish();
   findings.sort((a, b) => a.line - b.line);
-  return { findings, links, ids: anchors.ids };
+  return { findings, links, ids: anchors.opaqueTag ? null : anchors.ids };
 }
 
 /**
@@ -268,6 +272,8 @@ interface Tag {
    */
   attributes: Map<string, string | undefined>;
 }
+
+const isComponent = (tag: Tag) => tag.jsx && /^[A-Z]/.test(tag.name);
 
 const attributeKey = (name: string) => name.toLowerCase().replace(":", "");
 
@@ -331,7 +337,8 @@ function undefinedName(program: unknown): string | null {
 }
 
 const ACTIVE_ELEMENTS = new Set(["script", "object", "embed", "base", "meta", "link", "form", "template"]);
-const URL_ATTRIBUTES = ["href", "src", "action", "formaction", "xlinkhref"];
+// The last three let an SVG <animate> or <set> write an href.
+const URL_ATTRIBUTES = ["href", "src", "action", "formaction", "xlinkhref", "to", "from", "values"];
 
 /** Script-capable HTML. */
 function checkActiveTag(tag: Tag, add: Add) {
@@ -347,9 +354,8 @@ function checkActiveTag(tag: Tag, add: Add) {
   for (const [key, label] of [["srcdoc", "srcdoc"], ["sethtml", "set:html"], ["settext", "set:text"]] as const) {
     if (attributes.has(key)) add("error", node, "active-html", `글에는 ${label} 속성을 쓸 수 없습니다(안의 HTML이 점검 없이 실행됨). 내용을 본문에 직접 쓰세요`);
   }
-  const component = /^[A-Z]/.test(tag.name);
   for (const key of URL_ATTRIBUTES) {
-    if (!attributes.has(key) || component) continue;
+    if (!attributes.has(key) || isComponent(tag)) continue;
     const value = attributes.get(key);
     if (value === undefined) {
       add("error", node, "active-html", `<${name}>의 주소(${key})는 {…}로 계산하지 말고 따옴표로 직접 쓰세요(점검할 수 없음)`);
@@ -420,17 +426,9 @@ function checkElement({ name, node, jsx, attributes }: Tag, base: string, add: A
   }
 }
 
-function tagUrls({ attributes }: Tag): { url: string; attribute: string }[] {
-  const urls: { url: string; attribute: string }[] = [];
-  for (const attribute of ["href", "src"]) {
-    const url = attributes.get(attribute);
-    if (url) urls.push({ url, attribute });
-  }
-  for (const part of attributes.get("srcset")?.split(",") ?? []) {
-    const url = part.trim().split(/\s+/)[0];
-    if (url) urls.push({ url, attribute: "src" });
-  }
-  return urls;
+function tagUrls({ attributes }: Tag): string[] {
+  const srcset = (attributes.get("srcset") ?? "").split(",").map((part) => part.trim().split(/\s+/)[0]);
+  return [attributes.get("href"), attributes.get("src"), ...srcset].filter((url): url is string => Boolean(url));
 }
 
 function decodable(url: string): boolean {
@@ -454,16 +452,31 @@ function checkTex(node: Node, display: boolean, add: Add, anchors: Anchors) {
   if (display) anchors.equation(tex, node);
 }
 
-/** GFM splits a row at every bare "|" before math is parsed, so `$|x|$` loses the rest of the row. */
-function checkTableMath(row: Node, body: string, add: Add) {
-  const source = body
-    .slice(row.position?.start.offset ?? 0, row.position?.end.offset ?? 0)
-    .replace(/(`+)(?:(?!\1)[^\n])*?\1/g, (code) => " ".repeat(code.length));
-  const math = source.match(/(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/g) ?? [];
-  const split = math.find((tex) => /(?<!\\)\|/.test(tex));
-  if (split) {
-    add("error", row, "table-math", `표 안의 수식 ${split}에 있는 |에서 칸이 나뉘어 내용이 사라집니다. 절댓값은 \\lvert x \\rvert, 조건부 확률은 \\mid로 쓰세요`);
+/**
+ * GFM splits a row at every bare "|" before math or code is parsed, so
+ * `$|x|$` breaks up and cells beyond the header's last one are dropped.
+ */
+function checkTable(table: Node, body: string, add: Add) {
+  const rows = table.children ?? [];
+  const columns = rows[0]?.children?.length ?? 0;
+  for (const row of rows) {
+    const split = splitMath(body.slice(row.position?.start.offset ?? 0, row.position?.end.offset ?? 0));
+    if (split) {
+      add("error", row, "table-math", `표 안의 수식 ${split}에 있는 |에서 칸이 나뉘어 내용이 사라집니다. ${BAR_ADVICE}`);
+    } else if (row.children?.slice(columns).some((cell) => cell.children?.length)) {
+      add("publish", row, "table-cells", `표의 제목 줄은 ${columns}칸인데 이 줄은 ${row.children.length}칸이라 넘치는 칸이 사라집니다. 칸 수를 맞추고, 글자로 쓴 |는 코드 안에서도 \\|로 쓰세요`);
+    }
   }
+}
+
+const BAR_ADVICE = "절댓값은 \\lvert x \\rvert, 조건부 확률은 \\mid로 쓰세요";
+
+/** The first formula in a table row that a bare "|" cuts in two. */
+function splitMath(source: string): string | undefined {
+  const text = source.replace(/(`+)(?:(?!\1)[^\n])*?\1/g, (code) => " ".repeat(code.length));
+  // "비용($) | 절감($)", "US$ | A$" and "$5 | 3$" are currency, not a formula.
+  const math = text.match(/(?<![\\$\w])\$(?![\s)\]*])[^$\n]+?(?<![\s(])\$(?!\d)/g) ?? [];
+  return math.find((tex) => /(?<!\\)\|/.test(tex) && !/^\$[\d.,]+\s*\|/.test(tex) && !HANGUL.test(tex.replace(/\\text\w*\{[^}]*\}/g, "")));
 }
 
 function checkLiteralMarkup(node: Node, body: string, add: Add) {
@@ -476,6 +489,9 @@ function checkLiteralMarkup(node: Node, body: string, add: Add) {
     add("error", node, "literal-markup", "공백이 든 이미지 경로는 이미지가 아니라 글자로 나옵니다. 파일 이름을 바꾸거나 경로를 <…>로 감싸 주세요");
   } else if (/(?<!\\)\*\*|(?<!\\)~~/.test(source)) {
     add("warning", node, "literal-markup", "닫히지 않은 `**`나 `~~`가 글자 그대로 나옵니다. 기호를 확인하거나, 글자로 쓰려면 앞에 \\를 붙이세요");
+  }
+  if (/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/m.test(source)) {
+    add("publish", node, "table-cells", `제목 줄과 |---| 줄의 칸 수가 달라 표가 아니라 글자로 나옵니다. 칸 수를 맞추고, 제목 줄의 수식에 |가 있으면 ${BAR_ADVICE}`);
   }
   if (/(?<!\\)\[\^[^\]\s]+\]/.test(source)) {
     add("warning", node, "literal-markup", "정의가 없는 각주 [^…]는 글자 그대로 나옵니다. 아래에 [^…]: 내용을 추가하세요");
@@ -508,7 +524,7 @@ class Anchors {
   readonly ids = new Set<string>();
   private readonly links: { id: string; node: Node }[] = [];
   /** A tag whose TeX isn't plain text gets an id we can't predict here. */
-  private opaqueTag = false;
+  opaqueTag = false;
 
   private readonly add: Add;
 
