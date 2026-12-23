@@ -668,6 +668,30 @@ describe("fixture site in a browser", () => {
     await lazy.context().close();
   });
 
+  it("drops the failure notice when Disqus answers after all", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    // Fake timers: the 15-second watchdog is run by hand below.
+    await page.clock.install();
+    let answer;
+    const slow = new Promise((resolve) => (answer = resolve));
+    await page.route(/disqus\.com\/embed\.js/, async (route) => {
+      await slow;
+      await route.fulfill({
+        contentType: "text/javascript",
+        body: "document.getElementById('disqus_thread').innerHTML='<iframe title=\\'Disqus\\'></iframe>';",
+      });
+    });
+    await page.locator("#comments").scrollIntoViewIfNeeded();
+    await page.locator("#comments-status", { hasText: "불러오는 중" }).waitFor();
+    await page.clock.fastForward(15_000);
+    const status = page.locator("#comments-status");
+    await status.getByRole("button", { name: "다시 시도" }).waitFor();
+    answer();
+    await page.locator("#disqus_thread iframe").waitFor({ state: "attached" });
+    assert.equal(await status.innerText(), "", "the notice and its retry button are gone");
+    await page.context().close();
+  });
+
   it("opens a figure wider than the column at full size, and closes it", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
     const figure = page.locator(".prose figure img");
