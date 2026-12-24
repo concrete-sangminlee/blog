@@ -10,6 +10,8 @@
 
 /** 2× the 720 px content column, so images stay sharp on retina screens. */
 export const MAX_WIDTH = 1600;
+/** WebP's limit per side. Chromium's encoder crops a taller image at it without an error. */
+const MAX_HEIGHT = 16383;
 const WEBP_QUALITY = 0.85;
 const MAX_INPUT_BYTES = 25 * 1024 * 1024;
 
@@ -100,9 +102,9 @@ export async function prepareImage(file: File, folder: string, siteBase: string)
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => {
       throw new ImageRejected(`${file.name}: 이미지를 읽을 수 없습니다.`);
     });
-    const scale = Math.min(1, MAX_WIDTH / bitmap.width);
-    width = Math.round(bitmap.width * scale);
-    height = Math.round(bitmap.height * scale);
+    const scale = Math.min(1, MAX_WIDTH / bitmap.width, MAX_HEIGHT / bitmap.height);
+    width = Math.max(1, Math.round(bitmap.width * scale));
+    height = Math.max(1, Math.round(bitmap.height * scale));
 
     // Always re-encode: the original file can carry EXIF metadata (GPS
     // position, camera serial) that must not be published, and canvas
