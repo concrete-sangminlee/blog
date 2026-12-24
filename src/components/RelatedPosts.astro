@@ -61,6 +61,8 @@ const { posts } = Astro.props;
   }
 
   .related-name {
+    /* Lets a long unbroken word wrap instead of pushing the date out. */
+    min-width: 0;
     font-family: var(--font-heading);
     font-weight: 700;
     line-height: 1.4;

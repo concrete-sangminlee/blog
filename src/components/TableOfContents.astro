@@ -132,6 +132,9 @@ const { headings, variant } = Astro.props;
 
   .toc-inline .toc-list {
     display: grid;
+    /* Not the default auto column, which grows to fit the longest unbroken
+       word (an identifier in a heading) and widens the page. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.4rem;
     font-size: 0.875rem;
     line-height: 1.6;
