@@ -310,3 +310,17 @@ describe("frontmatter types the schema enforces", () => {
     assert.ok(!rulesOf({ image: { url: "/blog/images/a.webp", alt: "그림" } }).some((r) => r.startsWith("error")));
   });
 });
+
+describe("addresses in a line", () => {
+  const found = (body: string) => auditPost(post(`${LONG_BODY}\n\n${body}`), { now: NOW }).map((f) => f.rule);
+
+  it("doesn't read 90% out of a percent-encoded address", () => {
+    assert.ok(!found("[감쇠](https://ko.wikipedia.org/wiki/%EA%B0%90%EC%87%A0)를 참고한다.").includes("broad-phrase"));
+    assert.ok(found("전체의 90%가 그렇다.").includes("broad-phrase"));
+  });
+
+  it("allows the owner's homepage", () => {
+    assert.ok(!found("[홈페이지](/)에도 있다.").includes("base-path"));
+    assert.ok(found("[글](/posts/)").includes("base-path"));
+  });
+});

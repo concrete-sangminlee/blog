@@ -369,7 +369,13 @@ const readingMinutes = getReadingMinutes(body);
       box.setAttribute("role", "tooltip");
       box.hidden = true;
       box.addEventListener("mouseenter", () => window.clearTimeout(previewTimer));
-      box.addEventListener("mouseleave", hideFootnote);
+      box.addEventListener("mouseleave", () => {
+        // A drag that selects the note's text often runs past the box's
+        // edge (typography.css keeps the selection inside). The box then
+        // stays, with the selection, until the next press outside it.
+        if (document.querySelector("#fn-preview:active")) document.addEventListener("mousedown", pressAfterDrag, { once: true });
+        else hideFootnote();
+      });
       document.body.append(box);
     }
     return box;
@@ -402,6 +408,9 @@ const readingMinutes = getReadingMinutes(body);
       if (box) box.hidden = true;
       document.querySelectorAll('[aria-describedby="fn-preview"]').forEach((a) => a.setAttribute("aria-describedby", "footnote-label"));
     }, 150);
+  }
+  function pressAfterDrag(event: MouseEvent) {
+    if (!(event.target as Element | null)?.closest?.("#fn-preview")) hideFootnote();
   }
   // Numbers in the text only: showing a note for one inside the box would
   // replace the box's contents under the pointer.

@@ -3,7 +3,7 @@
  * `new-post`, the browser admin and the unit tests.
  *
  * Framework-free on purpose: this file runs under Node's built-in type
- * stripping (scripts/*.mjs), inside Vite (the admin page) and in Vitest,
+ * stripping (scripts/*.mjs), inside Vite (the admin page) and in the unit tests,
  * so it must only use erasable TypeScript syntax and `.ts` import paths.
  */
 import { parseDocument } from "yaml";

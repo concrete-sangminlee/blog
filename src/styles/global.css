@@ -463,6 +463,7 @@ a:hover {
   .footer,
   .skip-link,
   .toc-inline,
+  .toc-column,
   .post-nav,
   .related,
   #comments,
@@ -494,7 +495,9 @@ a:hover {
     display: none !important;
   }
 
-  .prose table {
+  /* Named through its wrapper to outrank typography.css's `.prose table`,
+     which loads later. */
+  .prose .table-scroll > table {
     font-size: 0.8rem;
   }
 
@@ -504,7 +507,11 @@ a:hover {
     display: block;
   }
 
+  /* .expressive-code is the block's wrapper: Expressive Code resets
+     everything inside it, the figure and pre included. */
   .prose pre,
+  .prose .expressive-code,
+  .prose .callout,
   .prose blockquote,
   .prose table,
   .prose img,

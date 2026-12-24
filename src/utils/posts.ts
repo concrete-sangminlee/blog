@@ -40,11 +40,6 @@ export async function getFeaturedPosts(): Promise<readonly BlogPost[]> {
   return (await getAllPosts()).filter((post) => post.data.featured);
 }
 
-/** Last time the content changed: updatedDate when set, else pubDate. */
-export function lastModified(post: BlogPost): Date {
-  return post.data.updatedDate ?? post.data.pubDate;
-}
-
 /**
  * Posts that share the most tags with `post`, ties broken by recency.
  * Posts with no shared tag are never suggested.

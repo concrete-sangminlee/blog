@@ -21,7 +21,9 @@ import { INLINE_MATH, type Finding } from "./post-rules.ts";
  * admin's pre-save check see what readers will see.
  *
  * - .mdx: syntax MDX rejects, import/export and `{…}` that would run as
- *   JavaScript, unknown components and bad <Callout>/<Figure> props.
+ *   JavaScript, unknown components and bad <Callout>/<Figure> props, and
+ *   indented lines that would be a code block in .md but are text here.
+ * - .md: <Callout> and <Figure>, which only .mdx turns into components.
  * - Prices whose "$" the parser pairs up as math.
  * - TeX that KaTeX can't render (the build would fail), TeX the parser
  *   drops, and `|` that splits a table's cells or drops them.
@@ -34,9 +36,11 @@ import { INLINE_MATH, type Finding } from "./post-rules.ts";
  *   post doesn't have; <img> without a size.
  * - Ids used twice: equation (`\tag{…}`) and figure ("그림 N") numbers,
  *   and headings that collide with an id of the page itself.
- * - Active HTML: <script>, on…= handlers, javascript: URLs, srcdoc, and
- *   frames of this site. Posts share an origin with the admin, where the
- *   write token is typed, so script in a post is script next to the token.
+ * - Active HTML: <script>, on…= handlers, javascript: URLs, srcdoc,
+ *   frames of this site, and elements whose content a browser reads as
+ *   text (<style>, <noscript>, …), where markup can hide from this check.
+ *   Posts share an origin with the admin, where the write token is typed,
+ *   so script in a post is script next to the token.
  *
  * Problems only a published page has (links, ids, image sizes) are
  * warnings in a draft, which isn't built.
@@ -166,7 +170,8 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       case "mdxTextExpression":
       case "mdxFlowExpression": {
         const code = (node.value ?? "").trim();
-        if (!/^\/\*[\s\S]*\*\/$/.test(code)) {
+        // Comments only: code between two of them ({/* a */ run() /* b */}) still runs.
+        if (!code.startsWith("/*") || code.replace(/\/\*[\s\S]*?\*\//g, "").trim() !== "") {
           add(
             "error",
             node,
@@ -200,6 +205,14 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       case "table":
         checkTable(node, body, add);
         break;
+      case "html": {
+        const component = /<(Callout|Figure)\b/.exec((node.value ?? "").replace(/<!--[\s\S]*?-->/g, ""))?.[1];
+        if (component) {
+          const instead = component === "Figure" ? "그림이 나오지 않습니다. ![설명](주소)로" : "상자 없이 글자만 나옵니다. > 인용으로";
+          add("publish", node, "mdx-component", `<${component}>는 .mdx 글에서만 동작합니다. .md에서는 ${instead} 쓰거나, 파일 확장자를 .mdx로 바꾸세요`);
+        }
+        break;
+      }
       case "paragraph":
       case "tableCell":
         checkDollars(node, body, add);
@@ -233,6 +246,13 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       }
     }
   });
+
+  if (mdx) {
+    for (const node of tree.children ?? []) {
+      if (node.type !== "paragraph" || !/^(?: {4}| {0,3}\t)/.test(lines[(node.position?.start.line ?? 0) - 1] ?? "")) continue;
+      add("warning", node, "literal-markup", ".mdx에서는 네 칸 들여쓴 줄이 코드 블록이 되지 않고 본문으로 나옵니다. 코드라면 ``` 블록에 넣고, 본문이라면 들여쓰기를 지우세요");
+    }
+  }
 
   anchors.finish();
   findings.sort((a, b) => a.line - b.line);
@@ -277,6 +297,12 @@ interface Tag {
    * is sethtml). Undefined for a {…} value that isn't a plain literal.
    */
   attributes: Map<string, string | undefined>;
+  /**
+   * An attribute written twice under names this map can't tell apart
+   * (href and HREF, href and hr:ef). The browser reads the first or a
+   * different one, so the value checked here isn't the one that counts.
+   */
+  repeated: string | undefined;
 }
 
 const isComponent = (tag: Tag) => tag.jsx && /^[A-Z]/.test(tag.name);
@@ -285,18 +311,24 @@ const attributeKey = (name: string) => name.toLowerCase().replace(":", "");
 
 function readTag(node: Node): Tag | null {
   const attributes = new Map<string, string | undefined>();
+  let repeated: string | undefined;
+  const set = (name: string, value: string | undefined) => {
+    const key = attributeKey(name);
+    if (attributes.has(key)) repeated ??= name;
+    attributes.set(key, value);
+  };
   if (node.type === "element") {
     for (const [name, value] of Object.entries(node.properties ?? {})) {
       if (value === null || value === undefined || value === false) continue;
-      attributes.set(attributeKey(name), value === true ? "" : Array.isArray(value) ? value.join(" ") : String(value));
+      set(name, value === true ? "" : Array.isArray(value) ? value.join(" ") : String(value));
     }
-    return { name: node.tagName ?? "", node, jsx: false, attributes };
+    return { name: node.tagName ?? "", node, jsx: false, attributes, repeated };
   }
   if (!/^mdxJsx(?:Flow|Text)Element$/.test(node.type) || !node.name) return null;
   for (const attribute of node.attributes ?? []) {
-    if (attribute.type === "mdxJsxAttribute") attributes.set(attributeKey(attribute.name ?? ""), literalValue(attribute.value));
+    if (attribute.type === "mdxJsxAttribute") set(attribute.name ?? "", literalValue(attribute.value));
   }
-  return { name: node.name, node, jsx: true, attributes };
+  return { name: node.name, node, jsx: true, attributes, repeated };
 }
 
 interface Estree {
@@ -342,7 +374,40 @@ function undefinedName(program: unknown): string | null {
   return null;
 }
 
+/** A {…} value that runs no code: numbers, strings, and arrays and objects of them. */
+function plainData(expression: unknown): boolean {
+  const node = expression as Estree | null | undefined;
+  switch (node?.type) {
+    case "Literal":
+      return true;
+    case "TemplateLiteral":
+      return (node["expressions"] as unknown[]).length === 0;
+    case "UnaryExpression":
+      return plainData(node["argument"]);
+    case "BinaryExpression":
+    case "LogicalExpression":
+      return plainData(node["left"]) && plainData(node["right"]);
+    case "ArrayExpression":
+      return (node["elements"] as unknown[]).every((element) => element === null || plainData(element));
+    case "ObjectExpression":
+      return (node["properties"] as Estree[]).every(
+        (property) => property.type === "Property" && property["kind"] === "init" && !property["computed"] && !property["method"] && plainData(property["value"]),
+      );
+    default:
+      return false;
+  }
+}
+
 const ACTIVE_ELEMENTS = new Set(["script", "object", "embed", "base", "meta", "link", "form", "template"]);
+/**
+ * A browser reads what is inside these as text up to the closing tag
+ * (<noscript> too: its scripting is on), and the build writes that text,
+ * or a "</style>" inside an attribute or comment, as it is. The element
+ * then ends early and what follows is live markup this check never saw.
+ * Banned by name wherever they are: inside <svg> or <math> the two parsers
+ * disagree about which of them is text.
+ */
+const RAW_TEXT_ELEMENTS = new Set(["style", "noscript", "xmp", "noembed", "noframes", "plaintext", "title", "textarea"]);
 // The last three let an SVG <animate> or <set> write an href.
 const URL_ATTRIBUTES = ["href", "src", "action", "formaction", "xlinkhref", "to", "from", "values"];
 
@@ -353,6 +418,17 @@ function checkActiveTag(tag: Tag, add: Add) {
   if (ACTIVE_ELEMENTS.has(name)) {
     add("error", node, "active-html", `글에는 <${name}>를 쓸 수 없습니다(글 페이지는 admin과 같은 출처라 토큰이 위험해집니다)`);
     return;
+  }
+  if (RAW_TEXT_ELEMENTS.has(name)) {
+    add("error", node, "active-html", `글에는 <${name}>를 쓸 수 없습니다(안에 쓴 글자가 브라우저에서 태그로 읽혀 스크립트가 실행될 수 있음). 이 태그를 지우고 내용은 본문에 쓰세요. SVG 그림은 파일로 올려 ![설명](주소)로 넣으세요`);
+    return;
+  }
+  // Raw text too, but an empty frame of another site is an allowed embed.
+  if (name === "iframe" && node.children?.some((child) => child.type !== "text" || child.value?.trim())) {
+    add("error", node, "active-html", "<iframe>과 </iframe> 사이에는 아무것도 쓰지 마세요(브라우저에서 태그로 읽혀 스크립트가 실행될 수 있음)");
+  }
+  if (tag.repeated) {
+    add("error", node, "active-html", `<${name}>에 ${tag.repeated} 속성이 이름만 조금 달리(대소문자, :) 두 번 있어, 브라우저가 읽는 쪽을 점검할 수 없습니다. 하나만 남기세요`);
   }
   if ([...attributes.keys()].some((key) => /^on[a-z]/.test(key))) {
     add("error", node, "active-html", "글에는 on…= 이벤트 속성을 쓸 수 없습니다(스크립트가 실행됨)");
@@ -367,10 +443,14 @@ function checkActiveTag(tag: Tag, add: Add) {
       add("error", node, "active-html", `<${name}>의 주소(${key})는 {…}로 계산하지 말고 따옴표로 직접 쓰세요(점검할 수 없음)`);
       continue;
     }
-    // Browsers ignore whitespace and control characters in a scheme.
-    const scheme = /^(javascript|vbscript|data):/i.exec(value.replace(/[\u0000-\u0020]/g, ""))?.[1]?.toLowerCase();
-    if (scheme && (scheme !== "data" || key !== "src")) {
-      add("error", node, "active-html", `${scheme}: 주소로 가는 링크는 쓸 수 없습니다(글에서 스크립트가 실행됨)`);
+    // An animation's `values` lists several, split by ";".
+    for (const address of key === "values" ? value.split(";") : [value]) {
+      // Browsers ignore whitespace and control characters in a scheme.
+      const scheme = /^(javascript|vbscript|data):/i.exec(address.replace(/[\u0000-\u0020]/g, ""))?.[1]?.toLowerCase();
+      if (scheme && (scheme !== "data" || key !== "src")) {
+        add("error", node, "active-html", `${scheme}: 주소로 가는 링크는 쓸 수 없습니다(글에서 스크립트가 실행됨)`);
+        break;
+      }
     }
   }
   if (name === "iframe" && attributes.get("src") !== undefined && !framesOtherSite(attributes.get("src") ?? "")) {
@@ -400,9 +480,14 @@ function checkJsx({ name, node, attributes }: Tag, add: Add) {
       continue;
     }
     if (/^on/i.test(attribute.name ?? "")) continue; // reported as active HTML
-    const missing = undefinedName(attributeProgram(attribute.value)?.["body"]);
+    if (typeof attribute.value !== "object" || attribute.value === null) continue; // "…" or no value
+    const expression = (attributeProgram(attribute.value)?.["body"] as Estree[] | undefined)?.[0]?.["expression"];
+    const missing = undefinedName(expression);
     if (missing) {
       add("error", node, "mdx-expression", `<${name}>의 ${attribute.name}에 쓴 ${missing}은(는) 글에 없는 변수라 빌드가 실패합니다. {…} 대신 따옴표로 값을 직접 쓰세요`);
+    } else if (!plainData(expression)) {
+      // No variable, but still code: [].constructor.constructor("…")() runs in the build.
+      add("error", node, "mdx-expression", `<${name}>의 ${attribute.name}에 쓴 {…}는 빌드 때 JavaScript로 실행됩니다. 값은 따옴표나 {600}, {{border: 0}}처럼 숫자와 글자로만 쓰세요`);
     }
   }
   if (name === "Callout" && attributes.has("type") && !(CALLOUT_TYPES as readonly string[]).includes(attributes.get("type") ?? "")) {
@@ -457,7 +542,12 @@ function checkTex(node: Node, display: boolean, add: Add, anchors: Anchors) {
     katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: "ignore" });
   } catch (error) {
     const reason = (error instanceof Error ? error.message : String(error)).replace(/^KaTeX parse error: /, "").replace(/\s+/g, " ");
-    const hint = node.type === "math" && /(?<!\\)\$\$/.test(tex) ? ". 닫는 $$는 다른 글자 없이 한 줄에 혼자 써야 합니다" : "";
+    const hint =
+      node.type === "math" && /(?<!\\)\$\$/.test(tex)
+        ? ". 닫는 $$는 다른 글자 없이 한 줄에 혼자 써야 합니다"
+        : node.type === "inlineMath" && /\\tag\b/.test(tex)
+          ? ". 번호(\\tag)는 따로 떼어 쓴 식에만 붙습니다. 식의 앞줄과 뒷줄에 $$만 따로 쓰세요"
+          : "";
     add("error", node, "tex", `KaTeX가 이 수식을 그리지 못합니다: ${reason}${hint}`);
   }
   if (display) anchors.equation(tex, node);

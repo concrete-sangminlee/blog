@@ -17,6 +17,12 @@ export interface Autosave {
   slugTouched?: boolean;
   /** GitHub changed the body too, and the author hasn't confirmed replacing it. */
   bodyConflict?: boolean;
+  /**
+   * The save this session sent last, if it never learned the result (the
+   * reply was lost, or the page was closed first): the file it wrote and
+   * that file's blob SHA. If GitHub holds that blob, the save landed.
+   */
+  sent?: { path: string; sha: string };
 }
 
 export interface StoredAutosave extends Autosave {
@@ -90,6 +96,23 @@ export function renameAutosaves(from: { path: string; slug: string }, to: { path
   for (const { post, id, saved } of records()) {
     // A record that hadn't changed the address must not change it back.
     if (post === from.path) moveAutosave(saved, autosaveKey(to.path, id), saved.slug === from.slug ? { slug: to.slug } : {});
+  }
+}
+
+/**
+ * Records whose last save landed although its session never heard so go on
+ * from the file GitHub holds: kept under that file's path with it as their
+ * base, or dropped when they hold nothing else. Left as they were, the
+ * record of a new post or of a renamed draft would be offered as a new
+ * post, at an address its own save has already taken.
+ */
+export function settleAutosaves(files: readonly { path: string; sha: string; text: string }[]) {
+  for (const { id, saved } of records()) {
+    const { sent, ...record } = saved;
+    const file = sent && files.find((f) => f.path === sent.path && f.sha === sent.sha);
+    if (!file) continue;
+    if (record.text === file.text) removeAutosave(saved.key);
+    else moveAutosave(record, autosaveKey(file.path, id), { baseSha: file.sha, baseText: file.text });
   }
 }
 

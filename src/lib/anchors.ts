@@ -67,6 +67,8 @@ export function numberedTargets(body: string): NumberedTarget[] {
   const found: (NumberedTarget & { index: number })[] = [];
   for (const block of prose.matchAll(/\$\$([\s\S]*?)\$\$/g)) {
     const tex = block[1] ?? "";
+    // "$$ … $$" within a line is inline math, which can't carry a number.
+    if (!/^[ \t]*\r?\n/.test(tex)) continue;
     for (const tag of tex.matchAll(TEX_TAG)) {
       const number = (tag[1] ?? "").trim();
       const id = plainTag(number) ? equationId(number) : null;

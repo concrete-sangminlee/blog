@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
@@ -36,6 +36,20 @@ describe("blog-quality-audit: links between posts", () => {
     const { status, stderr } = audit();
     assert.equal(status, 0, stderr);
     assert.match(stderr, /draft\.md:11: .*\/blog\/later\//, "a draft gets a warning");
+  });
+
+  it("reports a local image whose size can't be read", () => {
+    const file = path.join(import.meta.dirname, "../../public/images/audit-test-broken.png");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "not an image");
+    try {
+      write("a.md", "![그림](/blog/images/audit-test-broken.png)");
+      const { status, stderr } = audit();
+      assert.equal(status, 1);
+      assert.match(stderr, /a\.md:11: .*크기를 읽을 수 없습니다.*\[image-file\]/);
+    } finally {
+      rmSync(file);
+    }
   });
 
   it("reports links to missing or draft posts, sections and files, each once", () => {

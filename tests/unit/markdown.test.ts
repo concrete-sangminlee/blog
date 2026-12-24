@@ -9,6 +9,7 @@ import katex from "katex";
 import type { Root } from "hast";
 import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
 import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
+import remarkMathFlag from "../../src/lib/markdown/remark-math-flag.ts";
 
 type Transformer = (tree: Root, file: { data: Record<string, unknown> }) => unknown;
 
@@ -28,6 +29,23 @@ describe("rehypeImageSize", () => {
     assert.match(html, /<img src="\/blog\/images\/a.png" alt="a" width="1600" height="900">/);
     assert.match(html, /<img src="\/blog\/images\/a.png" width="10" alt="b">/, "an author's size wins");
     assert.match(html, /<img src="\/blog\/images\/missing.png" alt="c">/);
+  });
+});
+
+describe("remarkMathFlag", () => {
+  const hasMath = (...children: unknown[]) => {
+    const file: { data: { astro?: { frontmatter?: Record<string, unknown> } } } = { data: {} };
+    remarkMathFlag()({ type: "root", children } as never, file);
+    return file.data.astro?.frontmatter?.["hasMath"];
+  };
+
+  it("flags everything KaTeX renders, a ```math fence included, and nothing else", () => {
+    assert.equal(hasMath({ type: "paragraph", children: [{ type: "inlineMath", value: "x" }] }), true);
+    assert.equal(hasMath({ type: "math", value: "x^2" }), true);
+    assert.equal(hasMath({ type: "blockquote", children: [{ type: "code", lang: "math", value: "x^2 \\tag{9}" }] }), true);
+    assert.equal(hasMath({ type: "code", lang: "python", value: "math.sqrt(2)" }), undefined);
+    assert.equal(hasMath({ type: "code", lang: null, value: "$x$" }), undefined);
+    assert.equal(hasMath({ type: "paragraph", children: [{ type: "inlineCode", value: "math" }] }), undefined);
   });
 });
 

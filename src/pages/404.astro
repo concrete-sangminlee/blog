@@ -121,6 +121,8 @@ const index = JSON.stringify([
   }
 
   .recent a {
+    /* Lets a long unbroken word wrap instead of pushing the date out. */
+    min-width: 0;
     font-family: var(--font-heading);
     font-weight: 700;
     color: var(--text-primary);

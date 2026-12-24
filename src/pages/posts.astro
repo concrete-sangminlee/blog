@@ -77,6 +77,8 @@ const byYear = groupByYear(older, (post) => post.data.pubDate);
   }
 
   .archive-list a {
+    /* Lets a long unbroken word wrap instead of running past the row. */
+    min-width: 0;
     color: var(--text-primary);
     text-wrap: pretty;
   }

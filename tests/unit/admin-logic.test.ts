@@ -10,11 +10,16 @@ import {
   removeAutosave,
   renameAutosaves,
   restoreAutosave,
+  settleAutosaves,
   storeAutosave,
 } from "../../src/admin/autosave.ts";
+import { brokenIncoming, describeIncoming, linkTargets, mentions, type Inspect, type ListedPost } from "../../src/admin/crosslinks.ts";
+import { afterFailedPoll, MAX_FAILED_POLLS } from "../../src/admin/deploy-watch.ts";
 import { bodyLine } from "../../src/admin/lines.ts";
 import { displayMath, mathExtensions, previewSource } from "../../src/admin/preview.ts";
+import { inspectContent } from "../../src/lib/content-check.ts";
 import { serializePost } from "../../src/lib/frontmatter.ts";
+import { checkSiteLinks } from "../../src/lib/links.ts";
 
 const post = (description: string, body: string, extra: Record<string, unknown> = {}) =>
   serializePost({ title: "제목", description, tags: ["a"], draft: true, ...extra }, body);
@@ -114,6 +119,34 @@ describe("autosave records", () => {
     assert.deepEqual(readAutosaves(null).map((a) => [a.text, a.slug]), [["지운 글", "a"], ["옛 버전", undefined], ["옛 버전 둘", undefined]]);
     assert.deepEqual(readAutosaves("src/content/blog/c.mdx").map((a) => a.text), ["있는 글"]);
   });
+
+  it("continues from a save that landed although its session never heard", () => {
+    const file = { path, sha: "s1", text: "보낸 글" };
+    // A new post, closed before the reply: nothing newer, so nothing to offer.
+    storeAutosave(autosaveKey(null, "x"), { text: "보낸 글", at: 1, slug: "a", sent: { path, sha: "s1" } });
+    // Written on after the lost reply: belongs to the post that now exists.
+    storeAutosave(autosaveKey(null, "y"), { text: "보낸 글에 이어 쓴 글", at: 2, slug: "a", sent: { path, sha: "s1" } });
+    // A draft renamed by that save: still under its old path.
+    storeAutosave(autosaveKey("src/content/blog/old.mdx", "z"), { text: "주소를 바꾼 뒤 쓴 글", at: 3, baseSha: "s0", baseText: "옛 글", sent: { path, sha: "s1" } });
+    // Not landed (or changed again since): left alone.
+    storeAutosave(autosaveKey(null, "w"), { text: "다른 글", at: 4, sent: { path: "src/content/blog/b.mdx", sha: "s9" } });
+    storeAutosave(autosaveKey(null, "v"), { text: "또 다른 글", at: 5, sent: { path, sha: "s2" } });
+    settleAutosaves([file, { path: "src/content/blog/b.mdx", sha: "other", text: "" }]);
+    assert.deepEqual(readAutosaves(null).map((a) => a.text), ["또 다른 글", "다른 글"]);
+    assert.deepEqual(
+      readAutosaves(path).map(({ key, at, ...rest }) => rest),
+      [
+        { text: "주소를 바꾼 뒤 쓴 글", baseSha: "s1", baseText: "보낸 글" },
+        { text: "보낸 글에 이어 쓴 글", slug: "a", baseSha: "s1", baseText: "보낸 글" },
+      ],
+      "based on the landed file, and no longer waiting for an answer",
+    );
+    assert.deepEqual(readAutosaves("src/content/blog/old.mdx"), []);
+    // Restored onto the landed file as written: no merge, no conflict.
+    const [newest] = readAutosaves(path);
+    assert.ok(newest);
+    assert.equal(restoreAutosave({ ...newest, text: post("설명", "이어 쓴 본문\n") }, { sha: "s1", text: post("설명", "보낸 본문\n") }).remoteBody, null);
+  });
 });
 
 describe("restoreAutosave", () => {
@@ -192,6 +225,108 @@ describe("previewSource", () => {
     const { markdown } = previewSource('<Figure\n  src="/a.png"\n  alt="a > b"\n  caption="그림 2. 결과"\n/>\n\n<Callout\n  type="tip"\n>\n내용\n</Callout>');
     assert.match(markdown, /^<figure id="fig-2"><img src="\/a\.png" alt="a &gt; b"><figcaption>그림 2\. 결과<\/figcaption><\/figure>\n/);
     assert.match(markdown, /<div class="callout callout-tip"><strong>팁<\/strong>/);
+  });
+});
+
+describe("previewSource in a .md post", () => {
+  it("leaves components and import lines as the site shows them there", () => {
+    const body = 'import 문은 여기서 글자다\n\n<Figure src="/a.png" alt="a" caption="그림 1. 보" />\n\n<Callout type="tip">\n팁\n</Callout>\n\n각주[^1]\n\n[^1]: 하나\n';
+    const { markdown, footnotes } = previewSource(body, { mdx: false });
+    assert.match(markdown, /^import 문은 여기서 글자다\n/);
+    assert.match(markdown, /<Figure src="\/a\.png" alt="a" caption="그림 1\. 보" \/>/);
+    assert.match(markdown, /<Callout type="tip">\n팁\n<\/Callout>/);
+    assert.doesNotMatch(markdown, /<figure|class="callout/);
+    assert.equal(footnotes.length, 1, "footnotes are Markdown, not MDX");
+    assert.match(previewSource(body).markdown, /<figure id="fig-1">/);
+  });
+});
+
+describe("links between posts", () => {
+  const long = (...sections: string[]) => sections.map((title) => `## ${title}\n\n${"가".repeat(20)}\n`).join("\n");
+  const listed = (id: string, body: string, { draft = false, name = `${id}.mdx` } = {}): ListedPost => ({
+    id,
+    title: `${id} 글`,
+    draft,
+    file: { name, text: serializePost({ title: `${id} 글`, draft }, body) },
+  });
+  let read: string[] = [];
+  beforeEach(() => (read = []));
+  const inspect: Inspect = (body, mdx) => {
+    read.push(body.trim().split("\n")[0] ?? "");
+    return inspectContent(body, { mdx });
+  };
+  const beam = listed("보-처짐", long("결과 비교", "가정"));
+  const linking = listed("b", `첫 줄\n\n[보](/blog/보-처짐/)와 [결과](/blog/보-처짐/#결과-비교), [없는 절](/blog/보-처짐/#옛-제목)\n`);
+  const encoded = listed("c", `첫 줄\n[결과](/blog/%EB%B3%B4-%EC%B2%98%EC%A7%90/#%EA%B2%B0%EA%B3%BC-%EB%B9%84%EA%B5%90)\n`, { name: "c.md" });
+  const draft = listed("d", "[보](/blog/보-처짐/)\n", { draft: true });
+  const unrelated = listed("e", "보-처짐이라는 낱말만 있고 [다른 글](/blog/b/)로 간다.\n");
+
+  it("recognises an address written plainly or percent-encoded", () => {
+    assert.equal(mentions("[보](/blog/보-처짐/#절)", "보-처짐"), true);
+    assert.equal(mentions("[보](/blog/%EB%B3%B4-%EC%B2%98%EC%A7%90/)", "보-처짐"), true);
+    assert.equal(mentions("[보](/blog/%eb%b3%b4-%ec%b2%98%ec%a7%90/)", "보-처짐"), true, "lower-case escapes");
+    assert.equal(mentions("[보](/blog/%EB%B3%B4-처짐/)", "보-처짐"), true, "partly encoded");
+    assert.equal(mentions("100%만큼 /blog/보-처짐-둘/ %ZZ", "보-처짐"), false);
+    assert.equal(mentions("보-처짐", "보-처짐"), false, "the word alone is not an address");
+  });
+
+  it("checks a #section against the linked post's real ids, reading only the posts linked that way", async () => {
+    const content = await inspectContent("[결과](/blog/보-처짐/#결과-비교), [틀린 절](/blog/보-처짐/#결과), [글](/blog/b/), [초안](/blog/d/#절)\n");
+    const targets = await linkTargets([beam, linking, draft], content.links, inspect);
+    assert.deepEqual(read, ["## 결과 비교"], "b is linked without a section, d is a draft");
+    assert.deepEqual([...targets.keys()], ["보-처짐", "b"]);
+    assert.equal(targets.get("b"), null);
+    assert.deepEqual(
+      checkSiteLinks(content.links, { posts: targets }).map((f) => f.message.replace(/\. .*/, "")),
+      ["/blog/보-처짐/ 글에 #결과 절이 없습니다", "/blog/d/로 가는 링크가 있지만 발행된 글 중에 그 주소가 없습니다"],
+    );
+  });
+
+  it("finds every link that breaks when a published post goes away", async () => {
+    const broken = await brokenIncoming([linking, encoded, draft, unrelated], "보-처짐", undefined, inspect);
+    assert.deepEqual(broken, [
+      { title: "b 글", line: 3, hash: "" },
+      { title: "c 글", line: 2, hash: "" },
+    ]);
+    assert.deepEqual(read, ["첫 줄", "첫 줄"], "a draft and a post that only has the word are not read");
+    assert.deepEqual(describeIncoming(broken), ["“b 글” 글 본문 3행", "“c 글” 글 본문 2행"]);
+  });
+
+  it("finds the links to a section the post no longer has, and none while it has them", async () => {
+    const ids = (await inspectContent(long("결과 비교", "가정"))).ids;
+    const renamed = (await inspectContent(long("결과를 비교하기", "가정"))).ids;
+    assert.deepEqual(await brokenIncoming([linking, encoded], "보-처짐", ids, inspect), [{ title: "b 글", line: 3, hash: "옛-제목" }]);
+    const broken = await brokenIncoming([linking, encoded], "보-처짐", renamed, inspect);
+    assert.deepEqual(broken, [
+      { title: "b 글", line: 3, hash: "결과-비교" },
+      { title: "b 글", line: 3, hash: "옛-제목" },
+      { title: "c 글", line: 2, hash: "결과-비교" },
+    ]);
+    assert.deepEqual(describeIncoming(broken, 2), ["“b 글” 글 본문 3행(#결과-비교)", "“b 글” 글 본문 3행(#옛-제목)", "그 밖에 1곳"]);
+    // Ids that can't all be known are not held against a link.
+    assert.deepEqual(await brokenIncoming([linking], "보-처짐", null, inspect), []);
+  });
+
+  it("skips a post whose frontmatter can't be read", async () => {
+    const unreadable: ListedPost = { id: "x", title: "x", draft: false, file: { name: "x.mdx", text: "frontmatter 없는 글 /blog/보-처짐/" } };
+    assert.deepEqual(await brokenIncoming([unreadable], "보-처짐", undefined, inspect), []);
+    const content = await inspectContent("[글](/blog/x/#절)\n");
+    assert.equal((await linkTargets([unreadable], content.links, inspect)).get("x"), null);
+  });
+});
+
+describe("afterFailedPoll", () => {
+  it("keeps watching through what passes, and stops for what won't", () => {
+    assert.equal(afterFailedPoll(502, "Bad gateway", 1, false), "retry");
+    assert.equal(afterFailedPoll(-1, "네트워크 오류: GitHub에 연결할 수 없습니다.", 1, false), "retry", "a dropped connection");
+    assert.equal(afterFailedPoll(0, "GitHub가 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요.", MAX_FAILED_POLLS - 1, false), "retry", "a timeout");
+    // GitHub answers 403 for a rate limit too; it is not a missing permission.
+    assert.equal(afterFailedPoll(403, "GitHub API 사용량 제한에 걸렸습니다. 60초 뒤 다시 시도하세요.", 1, false), "retry");
+    assert.equal(afterFailedPoll(403, "권한이 없습니다: Resource not accessible by personal access token", 1, false), "no-permission");
+    assert.equal(afterFailedPoll(404, "Not Found", 1, false), "no-permission");
+    assert.equal(afterFailedPoll(401, "토큰이 만료되었거나 올바르지 않습니다.", 1, false), "stop");
+    assert.equal(afterFailedPoll(502, "Bad gateway", MAX_FAILED_POLLS, false), "stop", "out of reach for too long");
+    assert.equal(afterFailedPoll(502, "Bad gateway", 1, true), "stop");
   });
 });
 

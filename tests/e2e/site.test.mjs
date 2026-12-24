@@ -437,15 +437,27 @@ describe("fixture site in a browser", () => {
   });
 
   it("prints code, tables and collapsed details in full on light paper", async () => {
-    const { page } = await open("/blog/structural-analysis-notes/");
+    // As wide as landscape or scaled-down paper, where the sidebar would fit.
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1280, height: 900 } });
     await page.emulateMedia({ media: "print" });
     const p = await page.evaluate(() => ({
       pre: getComputedStyle(document.querySelector(".expressive-code pre")).overflowX,
       wrap: getComputedStyle(document.querySelector(".expressive-code .ec-line .code")).whiteSpace,
       table: getComputedStyle(document.querySelector(".table-scroll")).overflowX,
       scheme: getComputedStyle(document.documentElement).colorScheme,
+      sidebar: getComputedStyle(document.querySelector(".toc-column")).display,
+      codeBreak: getComputedStyle(document.querySelector(".prose .expressive-code")).breakInside,
+      tableFont: getComputedStyle(document.querySelector(".prose table")).fontSize,
     }));
-    assert.deepEqual(p, { pre: "visible", wrap: "pre-wrap", table: "visible", scheme: "light" });
+    assert.deepEqual(p, {
+      pre: "visible",
+      wrap: "pre-wrap",
+      table: "visible",
+      scheme: "light",
+      sidebar: "none",
+      codeBreak: "avoid",
+      tableFont: "12.8px",
+    });
     await page.context().close();
   });
 
@@ -460,6 +472,17 @@ describe("fixture site in a browser", () => {
     const navs = await page.evaluate(() => [...document.querySelectorAll("#site-header nav")].filter((n) => n.offsetParent !== null).length);
     assert.equal(navs, 1, "desktop shows one navigation, not both");
     await page.context().close();
+
+    // No script adds the scrolled look, so the wide fixed header has it
+    // from the start. (A fresh page: resizing would start a transition.)
+    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
+    const bar = await wide.evaluate(() => {
+      const style = getComputedStyle(document.getElementById("site-header"));
+      return { position: style.position, background: style.backgroundColor };
+    });
+    assert.equal(bar.position, "fixed");
+    assert.notEqual(bar.background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
+    await wide.context().close();
 
     const { page: forced } = await open("/blog/", { forcedColors: "active" });
     const current = await forced.evaluate(() => getComputedStyle(document.querySelector('nav a[aria-current="page"]')).textDecorationLine);
@@ -506,6 +529,104 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
+  it("shows the links or the menu button at every width, whatever the default font size", async () => {
+    const shown = async (page) => ({
+      links: await page.locator('#site-header nav[aria-label="주 메뉴"]').isVisible(),
+      button: await page.locator("#mobile-menu-btn").isVisible(),
+    });
+
+    // At the usual 16px the switch stays at 768px.
+    const { page: usual } = await open("/blog/structural-analysis-notes/", { viewport: { width: 767, height: 700 } });
+    assert.deepEqual(await shown(usual), { links: false, button: true }, "767px");
+    for (const width of [768, 769]) {
+      await usual.setViewportSize({ width, height: 700 });
+      assert.deepEqual(await shown(usual), { links: true, button: false }, `${width}px`);
+    }
+    await usual.context().close();
+
+    // Chrome's "Large" font size is 20px, which moves Tailwind's md: (48rem)
+    // to 960px: a 900px window is then on the phone side of it.
+    const large = async (options = {}) => {
+      const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 900, height: 700 }, ...options });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20 } });
+      await page.reload();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "20px");
+      return page;
+    };
+    const page = await large();
+    assert.deepEqual(await shown(page), { links: false, button: true }, "900px at 20px");
+    await page.locator("#mobile-menu-btn").click();
+    assert.equal(await page.locator("#mobile-nav").isVisible(), true);
+    // Widening to the desktop links closes the menu, and it stays closed.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await page.locator('#mobile-menu-btn[aria-expanded="false"]').waitFor({ state: "attached" });
+    assert.deepEqual(await shown(page), { links: true, button: false }, "1000px at 20px");
+    await page.setViewportSize({ width: 900, height: 700 });
+    assert.equal(await page.locator("#mobile-nav").isVisible(), false);
+    await page.context().close();
+
+    const noJs = await large({ javaScriptEnabled: false });
+    assert.equal(await noJs.locator("#site-header nav:visible").count(), 1, "without JavaScript the link row shows");
+    await noJs.context().close();
+  });
+
+  it("wraps a long unbroken word in the phone TOC and in title-and-date rows", async () => {
+    const title = "F.scaled_dot_product_attention과 FlashAttention 비교";
+    const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // Right edges of the row's parts, and of the row itself.
+    const edges = (page, row, parts) =>
+      page.evaluate(
+        ([row, parts]) => {
+          const right = (el) => Math.round(el.getBoundingClientRect().right);
+          const box = document.querySelector(row);
+          return { row: right(box), parts: [...box.querySelectorAll(parts)].map(right) };
+        },
+        [row, parts],
+      );
+    const inside = (e, what) => assert.ok(e.parts.length > 0 && e.parts.every((x) => x <= e.row), `${what}: parts end at ${e.parts}, the row at ${e.row}`);
+
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 360, height: 740 } });
+    await page
+      .locator(".toc-inline .toc-link")
+      .first()
+      .evaluate((a) => (a.textContent = "1.1 compute_equivalent_rectangular_stress_block_depth_for_doubly_reinforced_section"));
+    await page.locator(".toc-inline summary").click();
+    await page.locator(".toc-inline[open]").waitFor();
+    inside(await edges(page, ".toc-inline", ".toc-link"), "open TOC");
+    assert.ok((await sideways(page)) <= 0, "the open TOC does not widen the page");
+    await page.locator(".related-name").first().evaluate((el, text) => (el.textContent = text), title);
+    inside(await edges(page, ".related-link", ".related-name, .related-date"), "related post");
+    assert.ok((await sideways(page)) <= 0, "a related title does not widen the page");
+    await page.context().close();
+
+    const { page: missing } = await open("/blog/nope/", { viewport: { width: 320, height: 740 } });
+    await missing.locator(".recent a").first().evaluate((el, text) => (el.textContent = text), title);
+    inside(await edges(missing, ".recent li", "a, time"), "recent post on the 404 page");
+    assert.ok((await sideways(missing)) <= 0, "a recent title does not widen the page");
+    await missing.context().close();
+
+    // The archive rows need an eleventh post and the fixture has four, so
+    // build one row as posts.astro would, inside that page's style scope.
+    const { page: list } = await open("/blog/posts/", { viewport: { width: 320, height: 740 } });
+    const display = await list.evaluate((text) => {
+      const cards = document.querySelector("main .space-y-1");
+      const scope = [...cards.attributes].find((a) => a.name.startsWith("data-astro-cid-")).name;
+      const ul = document.createElement("ul");
+      ul.className = "archive-list";
+      const li = ul.appendChild(document.createElement("li"));
+      li.appendChild(document.createElement("time")).textContent = "3월 2일";
+      li.appendChild(document.createElement("a")).textContent = text;
+      for (const el of [ul, ...ul.querySelectorAll("*")]) el.setAttribute(scope, "");
+      cards.after(ul);
+      return getComputedStyle(li).display;
+    }, "scaled_dot_product_attention 구현 비교");
+    assert.equal(display, "flex", "the row is styled as an archive row");
+    inside(await edges(list, ".archive-list li", "a, time"), "archive row");
+    assert.ok((await sideways(list)) <= 0, "an archive title does not widen the page");
+    await list.context().close();
+  });
+
   it("highlights the TOC entry the reader clicked, even at the bottom of a tall page", async () => {
     const { page } = await open("/blog/attention-basics/", { viewport: { width: 1024, height: 1366 } });
     const slugs = await page.locator(".toc-sticky [data-toc-slug]").evaluateAll((links) => links.map((a) => a.dataset.tocSlug));
@@ -545,6 +666,30 @@ describe("fixture site in a browser", () => {
     await lazy.locator("#comments").scrollIntoViewIfNeeded();
     await lazy.waitForFunction(() => window.__resets === 1);
     await lazy.context().close();
+  });
+
+  it("drops the failure notice when Disqus answers after all", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/");
+    // Fake timers: the 15-second watchdog is run by hand below.
+    await page.clock.install();
+    let answer;
+    const slow = new Promise((resolve) => (answer = resolve));
+    await page.route(/disqus\.com\/embed\.js/, async (route) => {
+      await slow;
+      await route.fulfill({
+        contentType: "text/javascript",
+        body: "document.getElementById('disqus_thread').innerHTML='<iframe title=\\'Disqus\\'></iframe>';",
+      });
+    });
+    await page.locator("#comments").scrollIntoViewIfNeeded();
+    await page.locator("#comments-status", { hasText: "불러오는 중" }).waitFor();
+    await page.clock.fastForward(15_000);
+    const status = page.locator("#comments-status");
+    await status.getByRole("button", { name: "다시 시도" }).waitFor();
+    answer();
+    await page.locator("#disqus_thread iframe").waitFor({ state: "attached" });
+    assert.equal(await status.innerText(), "", "the notice and its retry button are gone");
+    await page.context().close();
   });
 
   it("opens a figure wider than the column at full size, and closes it", async () => {
@@ -736,6 +881,33 @@ describe("fixture site in a browser", () => {
     await preview.waitFor({ state: "visible" });
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
     await page.keyboard.press("Tab");
+    await preview.waitFor({ state: "hidden" });
+    await page.context().close();
+  });
+
+  it("keeps the footnote preview, and the selection inside it, when a drag runs past its edge", async () => {
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    // Fake timers: a close that is pending runs in the fast-forward, so
+    // "still open" is checked without waiting.
+    await page.clock.install();
+    const preview = page.locator("#fn-preview");
+    await page.locator(".prose a[data-footnote-ref]").nth(1).hover();
+    await preview.waitFor({ state: "visible" });
+    const box = await preview.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 60, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 40, y, { steps: 6 });
+    await page.clock.fastForward(1000);
+    assert.equal(await preview.isVisible(), true, "open while the button is down outside it");
+    await page.mouse.up();
+    await page.clock.fastForward(1000);
+    assert.equal(await preview.isVisible(), true, "and after the release, so the selection can be copied");
+    const selected = await page.evaluate(() => getSelection().toString());
+    assert.ok(selected.length > 0 && (await preview.innerText()).includes(selected), `only the note's text is selected: ${JSON.stringify(selected.slice(0, 80))}`);
+    // The next press elsewhere closes it.
+    await page.mouse.click(5, 300);
     await preview.waitFor({ state: "hidden" });
     await page.context().close();
   });

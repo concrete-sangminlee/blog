@@ -59,5 +59,5 @@ writeFileSync(
 
 console.log(`생성됨: ${path.relative(process.cwd(), filepath)}`);
 const advice = slugAdvice(slug);
-if (advice) console.warn(`참고: ${advice} 파일 이름을 바꾸면 주소도 바뀝니다(발행 전).`);
+if (advice) console.warn(`참고: ${advice} 파일 이름을 바꾸면 주소도 바뀝니다(발행 전). 다음부터는 --slug=영문-주소로 처음부터 정할 수 있습니다.`);
 console.log("발행하려면 사실 확인 후 verified: true 와 draft: false 를 함께 설정하세요.");

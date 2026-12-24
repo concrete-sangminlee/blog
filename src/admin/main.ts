@@ -12,6 +12,7 @@ import {
   type Finding,
 } from "@/lib/post-rules";
 import { checkSiteLinks, type SiteLink } from "@/lib/links";
+import type { ContentReport } from "@/lib/content-check";
 import { getReadingMinutes } from "@/lib/reading-time";
 import { bytesToBase64 } from "@/lib/encoding";
 import { GitHubClient, GitHubError, gitBlobSha, type ExpectedFile, type FileAddition, type RemoteFile } from "./github";
@@ -24,9 +25,12 @@ import {
   removeAutosave,
   renameAutosaves,
   restoreAutosave,
+  settleAutosaves,
   storeAutosave,
   type StoredAutosave,
 } from "./autosave";
+import { brokenIncoming, describeIncoming, linkTargets, type IncomingLink, type Inspect } from "./crosslinks";
+import { afterFailedPoll } from "./deploy-watch";
 import { bodyLine } from "./lines";
 import { framePageLinks, mathExtensions, PREVIEW_STYLE, previewSource } from "./preview";
 import { numberedTargets } from "@/lib/anchors";
@@ -166,7 +170,13 @@ window.addEventListener("popstate", (event) => {
   fromHistory = true;
   try {
     if (currentView === "editor" && target !== "editor") {
-      if (!confirmDiscard()) {
+      // Back first closes what is open over the editor; left open, the
+      // dialog would cover the list. (Closing the restore prompt keeps the
+      // autosave, like Esc.)
+      const covered = ui.previewDialog.open || ui.choiceDialog.open;
+      ui.previewDialog.close();
+      ui.choiceDialog.close();
+      if (covered || !confirmDiscard()) {
         // Stay: put the editor entry back.
         history.pushState({ view: "editor" }, "");
         return;
@@ -322,6 +332,7 @@ async function openList() {
     const files = await client.listFiles(REPO.contentDir);
     setPosts(files);
     setStatus(ui.listStatus, posts.length ? `${posts.length}개의 글` : "");
+    settleAutosaves(files);
     releaseAutosaves(files.map((file) => file.path));
     renderDraftBanner();
     renderTagOptions();
@@ -466,7 +477,7 @@ interface EditorState {
   remoteBody: string | null;
   /** This session's own autosave record (see autosaveKey). */
   autosaveId: string;
-  /** The last save, if GitHub's answer to it was lost: it may have landed. */
+  /** The last save sent, until GitHub's answer to it is known: it may have landed. */
   unconfirmed: Submission | null;
 }
 
@@ -474,6 +485,8 @@ interface EditorState {
 interface Submission {
   form: FormValues;
   text: string;
+  /** Git's blob id of `text`. */
+  sha: string;
   target: string;
   images: PreparedImage[];
 }
@@ -505,6 +518,7 @@ function autosave(): boolean {
     slug: ui.slug.value.trim(),
     slugTouched: editor.slugTouched,
     bodyConflict: editor.remoteBody !== null,
+    ...(editor.unconfirmed ? { sent: { path: editor.unconfirmed.target, sha: editor.unconfirmed.sha } } : {}),
   });
 }
 
@@ -853,6 +867,10 @@ function updateEditorChrome() {
 }
 
 ui.backBtn.addEventListener("click", () => {
+  // Leave through the entry the editor was opened from (popstate asks about
+  // unsaved changes). Showing the list as a new entry left two dead ones
+  // behind for every post opened.
+  if ((history.state as { view?: View } | null)?.view === "editor") return history.back();
   if (!confirmDiscard()) return;
   // The autosave is kept on purpose: after a conflict the UI tells the
   // author to reopen the post and compare. It is cleared by a successful
@@ -873,6 +891,12 @@ function updateCounter(input: HTMLInputElement | HTMLTextAreaElement, min: numbe
 }
 
 let autosaveTimer = 0;
+/**
+ * What the last save's parser and link checks found, with the post's text
+ * (as composeForCompare gives it) they are about. Shown with the line
+ * rules until that text changes; the line numbers are the file's.
+ */
+let checked: { session: EditorState; text: string; findings: Finding[] } | null = null;
 
 function refreshEditor() {
   if (!editor) return;
@@ -889,7 +913,8 @@ function refreshEditor() {
   renderPending();
 
   const { text } = composePost();
-  const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings()];
+  if (checked && (checked.session !== editor || checked.text !== composeForCompare())) checked = null;
+  const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings(), ...(checked?.findings ?? [])];
   renderAudit(findings);
   renderPublishChecklist();
 
@@ -1085,8 +1110,8 @@ function insertText(textarea: HTMLTextAreaElement, text: string, selectStart?: n
 async function addImages(files: Iterable<File>) {
   if (!editor) return;
   const session = editor;
-  const list = [...files].filter((file) => file.type.startsWith("image/") || /\.svg$/i.test(file.name));
-  if (list.length === 0) return;
+  const all = [...files];
+  const list = all.filter((file) => file.type.startsWith("image/") || /\.svg$/i.test(file.name));
   // Each image gets its own paragraph after the previous one; the caret
   // ends inside the FIRST image's empty alt text (the audit flags images
   // without alt until it is written). Leaving it inside each alt in turn
@@ -1123,6 +1148,14 @@ async function addImages(files: Iterable<File>) {
     ui.body.focus();
     ui.body.setSelectionRange(firstAlt, firstAlt);
   }
+  const others = all.filter((file) => !list.includes(file));
+  if (others.length > 0) {
+    setStatus(
+      ui.editorStatus,
+      `${others.map((file) => file.name).join(", ")}: 이미지가 아니라서 넣지 않았습니다. 본문에는 이미지(PNG, JPEG, WebP, AVIF, GIF)만 넣을 수 있습니다.`,
+      "error",
+    );
+  }
   refreshEditor();
 }
 
@@ -1146,9 +1179,14 @@ ui.body.addEventListener("paste", (event) => {
   // Pasting a URL over selected text makes a link, like GitHub does.
   const pasted = data.getData("text/plain").trim();
   const { selectionStart, selectionEnd, value } = ui.body;
-  if (selectionStart !== selectionEnd && /^https?:\/\/\S+$/.test(pasted)) {
+  const selected = value.slice(selectionStart, selectionEnd);
+  // Unless the selection is itself an address (the link button leaves
+  // "https://" selected to be typed or pasted over) or a link's
+  // destination: then the paste replaces it.
+  const address = /^https?:\/\/\S*$/.test(selected.trim()) || value.slice(0, selectionStart).endsWith("](");
+  if (selected !== "" && !address && /^https?:\/\/\S+$/.test(pasted)) {
     event.preventDefault();
-    insertText(ui.body, `[${value.slice(selectionStart, selectionEnd)}](${pasted})`);
+    insertText(ui.body, `[${selected}](${pasted})`);
   }
 });
 
@@ -1336,18 +1374,29 @@ async function watchDeploy(commitSha: string, postUrl: string | null) {
     });
 
   showDeploy(["배포 대기 중…"], "info", true);
+  let failures = 0;
   for (let attempt = 0; !watch.signal.aborted; attempt++) {
+    // Quick first checks while GitHub queues the run, then every 10 s.
+    const pause = attempt < 3 ? 3000 : 10_000;
     let run;
     try {
       run = await client.getDeployRun(commitSha);
+      failures = 0;
     } catch (error) {
       if (watch.signal.aborted) return;
-      if (error instanceof GitHubError && (error.status === 403 || error.status === 404)) {
+      const status = error instanceof GitHubError ? error.status : -1;
+      const next = afterFailedPoll(status, errorMessage(error), ++failures, Date.now() - started > DEPLOY_TIMEOUT_MS);
+      if (next === "no-permission") {
         showDeploy(["배포 상태를 보려면 토큰에 Actions 읽기 권한을 추가하세요. (배포는 평소처럼 진행됩니다)"]);
-      } else {
-        showDeploy([`배포 상태를 확인하지 못했습니다: ${errorMessage(error)}`], "error");
+        return;
       }
-      return;
+      if (next === "stop") {
+        showDeploy([`배포 상태를 확인하지 못했습니다: ${errorMessage(error)}`], "error");
+        return;
+      }
+      // What is shown stays until the next answer.
+      await sleep(pause);
+      continue;
     }
     if (watch.signal.aborted) return;
     const log = run ? el("a", { href: run.html_url, target: "_blank", rel: "noopener noreferrer" }, "진행 기록") : null;
@@ -1366,9 +1415,8 @@ async function watchDeploy(commitSha: string, postUrl: string | null) {
       showDeploy(["배포가 오래 걸립니다. ", ...(log ? [log] : [])], "error");
       return;
     }
-    showDeploy([run ? "배포 중… 검사와 빌드에 보통 1~2분 걸립니다. " : "배포 대기 중… ", ...(log ? [log] : [])], "info", true);
-    // Quick first checks while GitHub queues the run, then every 10 s.
-    await sleep(attempt < 3 ? 3000 : 10_000);
+    showDeploy([run ? "배포 중… 검사와 빌드에 보통 4~5분 걸립니다. " : "배포 대기 중… ", ...(log ? [log] : [])], "info", true);
+    await sleep(pause);
   }
 }
 
@@ -1408,8 +1456,7 @@ async function landed(github: GitHubClient, { target, text }: Submission): Promi
 }
 
 /** The commit is on GitHub: make it the base the editor goes on from. */
-async function adoptCommit(session: EditorState, { form, text, target, images }: Submission) {
-  const sha = await gitBlobSha(new TextEncoder().encode(text));
+function adoptCommit(session: EditorState, { form, text, sha, target, images }: Submission) {
   removeAutosave(autosaveKey(session.path, session.autosaveId));
   if (session.path && session.path !== target) {
     renameAutosaves({ path: session.path, slug: idOf(session.path) }, { path: target, slug: idOf(target) });
@@ -1447,30 +1494,83 @@ async function adoptCommit(session: EditorState, { form, text, target, images }:
   renderPending();
 }
 
-function announceSaved(created: boolean, { form, target }: Submission) {
+/** What to do next about the other posts' links the save just broke. */
+function incomingNote(links: readonly IncomingLink[]): string {
+  return links.length > 0
+    ? ` 이제 ${describeIncoming(links).join(", ")}의 링크를 이 글의 새 절 주소로 고치거나 지워 주세요. 그때까지는 배포가 실패합니다.`
+    : "";
+}
+
+function announceSaved(created: boolean, { form, target }: Submission, broken: readonly IncomingLink[] = []) {
+  // First, so that findings about text that has changed since are gone.
+  refreshEditor();
+  const toCheck = checked?.findings.length ?? 0;
   setStatus(
     ui.editorStatus,
     `${created ? "만들었습니다" : "저장했습니다"}. ${form.draft ? "초안이라 사이트에는 보이지 않습니다." : `배포가 끝나면 ${SITE_BASE}/${idOf(target)}/ 에 반영됩니다.`}` +
+      (toCheck > 0 ? ` 점검 목록에 확인할 점이 ${toCheck}개 있습니다.` : "") +
+      incomingNote(broken) +
       (isDirty() ? " 저장하는 동안 고친 내용은 아직 저장되지 않았습니다." : ""),
     "success",
   );
-  refreshEditor();
+}
+
+/** The address of the post in a content file, as the build and the audit derive it. */
+function postId(path: string, original: FrontmatterData): string {
+  return postIdFromPath(path.split("/").pop() ?? path, original["slug"]);
+}
+
+/** The other posts of the list. */
+function otherPosts(path: string | null): PostSummary[] {
+  return posts.filter((post) => post.file.path !== path);
 }
 
 /**
- * Links to posts of this blog that aren't published. `own` is the post being
- * published, which may link to itself. Images are checked by missingFiles().
+ * Links to posts of this blog that aren't published, or to a #section the
+ * linked post doesn't have. `own` is the post being published, which may
+ * link to itself. Images are checked by missingFiles().
  */
-async function linkFindings(github: GitHubClient, links: readonly SiteLink[], own: string | null, draft: boolean): Promise<Finding[]> {
-  const check = () => {
-    const published = posts.filter((post) => !post.draft).map((post) => post.id);
-    return checkSiteLinks(links, { posts: new Map([...published, ...(own ? [idOf(own)] : [])].map((id) => [id, null])), draft });
+async function linkFindings(
+  github: GitHubClient,
+  links: readonly SiteLink[],
+  session: EditorState,
+  own: { id: string; ids: ContentReport["ids"] } | null,
+  draft: boolean,
+  inspect: Inspect,
+): Promise<Finding[]> {
+  const check = async () => {
+    const targets = await linkTargets(otherPosts(session.path), links, inspect);
+    if (own) targets.set(own.id, own.ids);
+    return checkSiteLinks(links, { posts: targets, draft });
   };
-  const found = check();
+  const found = await check();
   if (!hasErrors(found)) return found;
-  // The list may be older than a post published elsewhere.
+  // The list may be older than a post published or given a section elsewhere.
   setPosts(await github.listFiles(REPO.contentDir));
   return check();
+}
+
+/**
+ * Links from other published posts that stop working when this published
+ * post is deleted or made a draft (`ids` undefined), or keeps only the
+ * sections in `ids`. The CI audit fails on them, and with it the deploy.
+ */
+async function incomingLinks(github: GitHubClient, session: EditorState, ids: ContentReport["ids"] | undefined, inspect: Inspect) {
+  const { path } = session;
+  if (!path) return [];
+  const check = () => brokenIncoming(otherPosts(path), postId(path, session.original), ids, inspect);
+  const found = await check();
+  if (found.length === 0) return found;
+  // The list may be older than a link removed elsewhere.
+  setPosts(await github.listFiles(REPO.contentDir));
+  return check();
+}
+
+/** The checks that need the real parser, loaded lazily; `inspect` reads another post with them. */
+async function loadInspect() {
+  const { inspectContent } = await loadModule(() => import("@/lib/content-check"), "점검 모듈");
+  const inspect: Inspect = (body, mdx) => inspectContent(body, { mdx, base: SITE_BASE });
+  return { inspectContent, inspect };
 }
 
 async function save() {
@@ -1489,7 +1589,7 @@ async function save() {
     const earlier = session.unconfirmed;
     if (earlier && (await landed(github, earlier))) {
       const created = !session.path;
-      await adoptCommit(session, earlier);
+      adoptCommit(session, earlier);
       if (!isDirty()) {
         announceSaved(created, earlier);
         return;
@@ -1502,19 +1602,51 @@ async function save() {
     const renaming = session.path !== null && target !== session.path;
     const title = form.title.trim();
     const findings = [...auditPost(text, { base: SITE_BASE }), ...slugFindings()];
+    /** What only the parser and the link check can see. */
+    const parsed: Finding[] = [];
+    let incoming: IncomingLink[] = [];
     if (!hasErrors(findings)) {
       // The checks that need the real parser (MDX syntax and {…}, TeX that
       // KaTeX rejects, markup that would show literally). Loaded lazily.
-      const { inspectContent } = await loadModule(() => import("@/lib/content-check"), "점검 모듈");
+      const { inspectContent, inspect } = await loadInspect();
       const { body, bodyStartLine } = parsePost(text);
       const content = await inspectContent(body, { lineOffset: bodyStartLine - 1, mdx: target.endsWith(".mdx"), base: SITE_BASE, draft: form.draft });
-      findings.push(...content.findings, ...(await linkFindings(github, content.links, form.draft ? null : target, form.draft)));
+      const own = form.draft ? null : { id: postId(target, session.original), ids: content.ids };
+      const linked = await linkFindings(github, content.links, session, own, form.draft, inspect);
+      // The line rules already caught some of the same links and headings.
+      parsed.push(...[...content.findings, ...linked].filter((f) => !findings.some((g) => g.rule === f.rule && g.line === f.line)));
+      findings.push(...parsed);
+      // A post that was public may be linked from other posts.
+      if (!hasErrors(findings) && session.original["draft"] !== true) {
+        incoming = await incomingLinks(github, session, form.draft ? undefined : content.ids, inspect);
+      }
     }
     if (editor !== session) return;
+    checked = { session, text: composeFrom(form, session.original, { now: new Date(0), stamp: false }), findings: parsed };
     if (hasErrors(findings)) {
       renderAudit(findings);
       setStatus(ui.editorStatus, "점검 오류를 먼저 고쳐 주세요. 그대로 커밋하면 배포가 실패합니다.", "error");
       focusFirstInvalid(findings);
+      return;
+    }
+    if (incoming.length > 0 && form.draft) {
+      // Always possible in this order: first the other post, then this one.
+      setStatus(
+        ui.editorStatus,
+        `${describeIncoming(incoming).join(", ")}에 이 글로 가는 링크가 있어 초안으로 돌리지 않았습니다(배포가 실패합니다). 그 글에서 링크를 먼저 지우거나 바꾼 뒤 다시 저장하세요.`,
+        "error",
+      );
+      return;
+    }
+    // The other post can't be pointed at the new section before this save,
+    // so this one goes first, knowingly.
+    if (
+      incoming.length > 0 &&
+      !confirm(
+        `다른 글이 링크하고 있는 절이 이 글에서 없어집니다(절 제목을 바꾸면 주소도 바뀝니다):\n\n${describeIncoming(incoming).join("\n")}\n\n이대로 저장하면 위 링크를 고칠 때까지 배포가 실패합니다. 저장한 다음 그 글을 열어 링크를 새 주소로 고쳐 주세요. 저장할까요?`,
+      )
+    ) {
+      setStatus(ui.editorStatus, "저장하지 않았습니다. 절 제목을 원래대로 두면 다른 글의 링크는 그대로 동작합니다.");
       return;
     }
     if (session.remoteBody !== null && !confirm("GitHub의 본문이 그사이 바뀌었습니다. 저장하면 그 본문을 지금 편집기의 본문으로 바꿉니다. 계속할까요?")) {
@@ -1555,23 +1687,32 @@ async function save() {
         ]
       : [{ path: target, sha: session.sha }];
     const message = session.path ? (renaming ? `Rename: ${title} (${idOf(session.path)} -> ${idOf(target)})` : `Update: ${title}`) : `New post: ${title}`;
-    const submission: Submission = { form, text, target, images };
+    const submission: Submission = { form, text, sha: await gitBlobSha(bytes), target, images };
     let commitSha: string | null = null;
+    // From here until GitHub answers, the save may have landed. The autosave
+    // says so at once: the page may be closed before the answer.
+    const before = session.unconfirmed;
+    session.unconfirmed = submission;
+    autosave();
     try {
       const result = await github.commit(message, { additions, deletions: renaming && session.path ? [session.path] : [] }, expect);
       commitSha = result.commitSha;
     } catch (error) {
-      if (!outcomeUnknown(error)) throw error;
-      session.unconfirmed = submission;
+      if (!outcomeUnknown(error)) {
+        session.unconfirmed = before;
+        throw error;
+      }
       setStatus(ui.editorStatus, "응답을 받지 못해 저장되었는지 확인하는 중…");
       if (!(await landed(github, submission))) throw error;
     }
     if (editor !== session) return; // defensive: never write into another post's editor
 
     const created = !session.path;
-    await adoptCommit(session, submission);
+    adoptCommit(session, submission);
+    // What was checked is now the saved text; anything typed since drops it.
+    checked = { session, text: session.baseline, findings: parsed };
     if (commitSha) void watchDeploy(commitSha, form.draft ? null : `${SITE_BASE}/${idOf(target)}/`);
-    announceSaved(created, submission);
+    announceSaved(created, submission, incoming);
   } catch (error) {
     handleError(error, ui.editorStatus);
   } finally {
@@ -1580,34 +1721,79 @@ async function save() {
   }
 }
 
+/** Whether a file is no longer on GitHub; like landed(), a failed read is retried and then thrown. */
+async function gone(github: GitHubClient, path: string): Promise<boolean> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return (await github.getFile(path)) === null;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    }
+  }
+}
+
 async function remove() {
   if (!client || !editor?.path || !editor.sha || saving) return;
   const session = editor;
+  const github = client;
   const path = editor.path;
   const title = ui.title.value.trim() || path;
-  const typed = prompt(`삭제하려면 글 제목을 그대로 입력하세요:\n${title}`);
-  if (typed === null) return;
-  if (typed.trim() !== title) {
-    setStatus(ui.editorStatus, "제목이 일치하지 않아 삭제하지 않았습니다.", "error");
-    return;
-  }
   saving = true;
   ui.deleteBtn.disabled = true;
   try {
+    // A post that is public may be linked from other posts. Always possible
+    // in this order: first the other post, then this one.
+    if (session.original["draft"] !== true) {
+      setStatus(ui.editorStatus, "이 글로 오는 링크를 확인하는 중…");
+      const incoming = await incomingLinks(github, session, undefined, (await loadInspect()).inspect);
+      if (editor !== session) return;
+      if (incoming.length > 0) {
+        setStatus(
+          ui.editorStatus,
+          `${describeIncoming(incoming).join(", ")}에 이 글로 가는 링크가 있어 삭제하지 않았습니다(배포가 실패합니다). 그 글에서 링크를 먼저 지우거나 바꾼 뒤 다시 삭제하세요.`,
+          "error",
+        );
+        return;
+      }
+      setStatus(ui.editorStatus, "");
+    }
+    const typed = prompt(`삭제하려면 글 제목을 그대로 입력하세요:\n${title}`);
+    if (typed === null) return;
+    if (typed.trim() !== title) {
+      setStatus(ui.editorStatus, "제목이 일치하지 않아 삭제하지 않았습니다.", "error");
+      return;
+    }
     // The post's image folder goes in the same commit, except images that
     // another post also uses.
     const folder = `public/images/${idOf(path)}`;
-    const others = posts.filter((post) => post.file.path !== path).map((post) => post.file.text);
-    const images = (await client.listPaths(folder)).filter((file) => {
+    const others = otherPosts(path).map((post) => post.file.text);
+    const images = (await github.listPaths(folder)).filter((file) => {
       const url = `${SITE_BASE}${file.slice("public".length)}`;
       return !others.some((text) => text.includes(url));
     });
-    await client.commit(`Delete: ${title}`, { additions: [], deletions: [path, ...images] }, [{ path, sha: session.sha }]);
+    try {
+      await github.commit(`Delete: ${title}`, { additions: [], deletions: [path, ...images] }, [{ path, sha: session.sha }]);
+    } catch (error) {
+      // No answer, or the answer that the file isn't as it was loaded: the
+      // deletion may have landed, now or at an earlier try whose answer was
+      // lost. Then the post is gone, which is what was asked for.
+      const unsure = outcomeUnknown(error) || (error instanceof GitHubError && error.isConflict);
+      if (!unsure) throw error;
+      setStatus(ui.editorStatus, "삭제되었는지 확인하는 중…");
+      let deleted;
+      try {
+        deleted = await gone(github, path);
+      } catch {
+        throw new Error(`${errorMessage(error)} 삭제되었는지도 확인하지 못했습니다. 연결을 확인한 뒤 삭제를 다시 눌러 주세요(이미 지워졌다면 목록으로 돌아갑니다).`);
+      }
+      if (!deleted) throw error;
+    }
     for (const saved of readAutosaves(path)) removeAutosave(saved.key);
     openTicket++;
     editor = null;
     await openList();
-    setStatus(ui.listStatus, `“${title}” 글${images.length ? `과 이미지 ${images.length}개` : ""}를 삭제했습니다.`, "success");
+    setStatus(ui.listStatus, `“${title}” ${images.length ? `글과 이미지 ${images.length}개를` : "글을"} 삭제했습니다.`, "success");
   } catch (error) {
     handleError(error, ui.editorStatus);
   } finally {
@@ -1649,7 +1835,8 @@ async function openPreview() {
   const marked = new Marked({ gfm: true }, markedCjkFriendly());
   marked.use({ extensions: mathExtensions(tex) });
 
-  const source = previewSource(ui.body.value);
+  // A .md post shows <Callout> and <Figure> as the plain tags they are there.
+  const source = previewSource(ui.body.value, { mdx: targetFor(ui.slug.value.trim()).endsWith(".mdx") });
   let html = await marked.parse(source.markdown);
   if (source.footnotes.length > 0) {
     const items = await Promise.all(source.footnotes.map(async (note, i) => `<li id="fn-${i + 1}">${await marked.parseInline(note.text)}</li>`));

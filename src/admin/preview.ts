@@ -91,9 +91,11 @@ const REWRITES = new RegExp(
 /**
  * Approximate the build for the preview: MDX imports dropped, <Callout> and
  * <Figure> rewritten, footnotes collected. Code is left exactly as written
- * (an "import numpy" line inside a fence is code, not MDX).
+ * (an "import numpy" line inside a fence is code, not MDX). With `mdx:
+ * false` (a .md post) imports and components stay as written: the site
+ * doesn't know them there either, and shows no figure.
  */
-export function previewSource(markdown: string): { markdown: string; footnotes: { label: string; text: string }[] } {
+export function previewSource(markdown: string, { mdx = true } = {}): { markdown: string; footnotes: { label: string; text: string }[] } {
   const attr = (attrs: string, name: string) => {
     const match = attrs.match(new RegExp(`\\b${name}=(?:\\{\\s*)?(?:"([^"]*)"|'([^']*)')`));
     return match?.[1] ?? match?.[2] ?? "";
@@ -127,7 +129,7 @@ export function previewSource(markdown: string): { markdown: string; footnotes: 
       add(true, line);
       continue;
     }
-    if (/^(?:import|export)\s/.test(line)) continue;
+    if (mdx && /^(?:import|export)\s/.test(line)) continue;
     const definition = /^ {0,3}\[\^([^\]\s]+)\]:\s*(.*)$/.exec(line);
     if (definition?.[1]) {
       definitions.set(definition[1].toLowerCase(), definition[2] ?? "");
@@ -140,6 +142,7 @@ export function previewSource(markdown: string): { markdown: string; footnotes: 
   const rewrite = (prose: string) =>
     prose.replace(REWRITES, (match: string, ...args: unknown[]) => {
       const { callout, end, figure, note } = args.at(-1) as Record<string, string | undefined>;
+      if (!mdx && note === undefined) return match;
       if (callout !== undefined) {
         const type = attr(callout, "type") || "note";
         const title = attr(callout, "title") || { note: "참고", tip: "팁", warning: "주의", danger: "경고" }[type] || "참고";
