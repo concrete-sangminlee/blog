@@ -421,3 +421,76 @@ describe("stray dollar signs: read from the parsed post", () => {
     assert.deepEqual(await rules('<Callout title="$E$란">\n본문\n</Callout>', true), ["warning:literal-markup"]);
   });
 });
+
+describe("checkContent: ways around the active HTML check", () => {
+  const LIVE = "&lt;svg onload=alert(1)&gt;";
+
+  it("rejects elements whose text a browser reads as markup (.md)", async () => {
+    for (const name of ["style", "xmp", "noembed", "noframes", "textarea", "title"]) {
+      assert.deepEqual(await rules(`본문 <${name}>&lt;/${name}&gt;${LIVE}</${name}> 끝`), ["error:active-html"], name);
+    }
+    for (const body of [
+      `<iframe title="t" src="https://a.com/">&lt;/iframe&gt;${LIVE}</iframe>`,
+      '<div><noscript><span title="</noscript><svg onload=alert(1)>">x</span></noscript></div>',
+    ]) {
+      assert.deepEqual(await rules(body), ["error:active-html"], body);
+    }
+    assert.deepEqual(await rules('<iframe title="t" src="https://www.youtube.com/embed/x"></iframe>'), []);
+  });
+
+  it("rejects them in .mdx, and attributes written twice", async () => {
+    for (const body of [
+      '<svg><p></p><title><a id="</title><svg onload=alert(1)>">x</a></title></svg>',
+      "<noscript>글</noscript>",
+      '<a href="https://a.com/" HREF="javascript:alert(1)">글</a>',
+    ]) {
+      const found = await rules(body, true);
+      assert.ok(found.length > 0 && found.every((rule) => rule === "error:active-html"), `${body}: ${found}`);
+    }
+  });
+
+  it("rejects javascript: anywhere in an animation's values", async () => {
+    const body = '<svg><a><animate attributeName="href" values="#a;javascript:alert(1)" /></a></svg>';
+    for (const mdx of [false, true]) assert.deepEqual(await rules(body, mdx), ["error:active-html"]);
+  });
+
+  it("rejects code hidden between comments or in attribute values", async () => {
+    for (const body of [
+      "{/**/<script>alert(1)</script>/**/}",
+      '글 {/* a */ [].constructor.constructor("return 7*6")() /* b */} 끝',
+      '<div title={[].constructor.constructor("return 1")()}>x</div>',
+    ]) {
+      assert.deepEqual(await rules(body, true), ["error:mdx-expression"], body);
+    }
+    for (const body of ["글 {/* 주석 */} 끝", "{/* a */ /* b */}", '<div style={{border: 0, margin: "1px"}}>글</div>', "<div tabIndex={-1}>글</div>"]) {
+      assert.deepEqual(await rules(body, true), [], body);
+    }
+  });
+});
+
+describe("checkContent: what a .md and a .mdx post can't do", () => {
+  it("reports components in .md, as a warning in a draft", async () => {
+    for (const body of ['<Figure src="/blog/images/a.png" alt="a" caption="그림 1. 보" />', '<Callout type="tip">\n본문\n</Callout>']) {
+      assert.deepEqual(await rules(body), ["error:mdx-component"], body);
+      assert.deepEqual((await checkContent(body, { draft: true })).map((f) => f.severity), ["warning"], body);
+      assert.deepEqual(await rules(body, true), [], body);
+    }
+    for (const body of ['<!-- <Figure src="a" /> -->', "`<Figure>`는", "```mdx\n<Callout>\n```", '<figure><img src="/blog/images/a.png" alt="a" width="3" height="2"></figure>']) {
+      assert.deepEqual(await rules(body), [], body);
+    }
+  });
+
+  it("warns about indented code in .mdx only", async () => {
+    const body = "코드:\n\n    pip install numpy\n\n끝";
+    assert.deepEqual(await rules(body, true), ["warning:literal-markup"]);
+    assert.deepEqual(await rules(body), []);
+    for (const fine of ["- 항목\n\n    이어지는 문단", "1. 하나\n\n    ```bash\n    ls\n    ```", "한 줄\n    이어지는 줄"]) {
+      assert.deepEqual(await rules(fine, true), [], fine);
+    }
+  });
+
+  it("says how to number a formula written within a line", async () => {
+    const [finding] = await checkContent("$$x \\tag{1}$$");
+    assert.match(finding?.message ?? "", /앞줄과 뒷줄/);
+  });
+});

@@ -67,6 +67,10 @@ describe("numberedTargets", () => {
     assert.deepEqual(numberedTargets('<Figure src="/a.png" alt="a" caption={"그림 4. 모드"} />'), [{ id: "fig-4", label: "그림 4", hint: "모드" }]);
   });
 
+  it("leaves out a formula within a line, which gets no number", () => {
+    assert.deepEqual(numberedTargets("$$x \\tag{1}$$ 다음\n\n$$\ny \\tag{2}\n$$").map((t) => t.id), ["eq-2"]);
+  });
+
   it("skips code", () => {
     assert.deepEqual(numberedTargets("```tex\n$$\nx \\tag{1}\n$$\n```"), []);
   });

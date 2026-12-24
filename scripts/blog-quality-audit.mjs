@@ -15,6 +15,7 @@ import { auditPost, postIdFromPath, postIdProblem } from "../src/lib/post-rules.
 import { parsePost } from "../src/lib/frontmatter.ts";
 import { inspectContent } from "../src/lib/content-check.ts";
 import { checkSiteLinks, resolveSiteUrl } from "../src/lib/links.ts";
+import { localImageSize } from "../src/utils/local-image-size.ts";
 import { SITE } from "../src/data/site.config.ts";
 
 // `--flag` and `--flag=value`; `--show-warnings=true` keeps working too.
@@ -100,6 +101,13 @@ for (const file of files) {
 
 for (const { rel, draft, links } of linking) {
   report(rel, checkSiteLinks(links, { posts: published, hasFile: hasPublicFile, draft }));
+  // The build gives <img> the size it reads from the file; check:dist fails without one.
+  for (const { path: file, line } of links) {
+    if (!/\.(?:png|jpe?g|webp|avif|gif|svg)$/i.test(file) || !hasPublicFile(file)) continue;
+    if (await localImageSize(encodeURI(BASE + file), BASE)) continue;
+    const message = `${BASE}${file}의 크기를 읽을 수 없습니다. 파일이 깨지지 않았는지 확인하고, SVG라면 width와 height나 viewBox를 넣으세요`;
+    report(rel, [{ severity: draft ? "warning" : "error", line, rule: "image-file", message }]);
+  }
 }
 
 if (showWarnings && warnings.length > 0) console.warn(warnings.join("\n"));

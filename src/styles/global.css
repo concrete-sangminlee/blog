@@ -511,6 +511,7 @@ a:hover {
      everything inside it, the figure and pre included. */
   .prose pre,
   .prose .expressive-code,
+  .prose .callout,
   .prose blockquote,
   .prose table,
   .prose img,

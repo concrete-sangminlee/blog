@@ -452,15 +452,18 @@ export function auditPost(source: string, options: AuditOptions = {}): Finding[]
   proseLines.forEach((line, index) => {
     const lineNo = index + 1 + offset;
     if (line.includes("—")) add("error", lineNo, "em-dash", "em dash(—)가 있습니다. 쉼표, 괄호, 쌍점(:)으로 바꿔 주세요");
+    // "%B0%90%EC" in a percent-encoded address is not "90%".
+    const words = line.replace(/(?:%[0-9A-Fa-f]{2})+/g, "");
     for (const phrase of BROAD_PHRASES) {
-      if (line.includes(phrase)) add("warning", lineNo, "broad-phrase", `"${phrase}" 같은 단정적인 표현에는 근거나 범위를 덧붙여 주세요`);
+      if (words.includes(phrase)) add("warning", lineNo, "broad-phrase", `"${phrase}" 같은 단정적인 표현에는 근거나 범위를 덧붙여 주세요`);
     }
     for (const match of line.matchAll(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)/g)) {
       if (!match[1]?.trim()) add("error", lineNo, "image-alt", `이미지 ${match[2]}에 설명(alt)이 없습니다. [ ] 안에 무엇을 보여 주는지 적어 주세요`);
     }
     for (const match of line.matchAll(/\]\(\s*<?(\/[^)\s>]*)|\b(?:src|href)=["'](\/[^"']*)/g)) {
       const url = match[1] ?? match[2] ?? "";
-      if (url.startsWith("//")) continue;
+      // "/" is the owner's homepage, as in resolveSiteUrl().
+      if (url === "/" || url.startsWith("//")) continue;
       if (url !== base && !url.startsWith(`${base}/`)) {
         add(isDraft ? "warning" : "error", lineNo, "base-path", `주소 ${url}에 사이트 경로 "${base}/"가 빠져 있어 404가 납니다(${base}${url})`);
       }
