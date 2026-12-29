@@ -83,6 +83,7 @@ describe("localImageSize", () => {
       "drawio.svg": `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" ${diagram} width="421px" height="181px" viewBox="-0.5 -0.5 421 181"><defs/></svg>`,
       "single-quotes.svg": `<svg content='<mxfile width="9" height="9">' ${diagram} width='421px' height='181px'></svg>`,
       "header.svg": `<?xml version="1.0"?>\n<!-- ${"머리말 ".repeat(400)} -->\n<svg viewBox="0 0 30 20" width="100%"><path d="M0 0"/></svg>`,
+      "spaced.svg": `<svg\n  width = "30"\n  height = "20"\n  data-height="9"></svg>`,
       "sizeless.svg": '<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="5"/></svg>',
     };
     try {
@@ -94,6 +95,7 @@ describe("localImageSize", () => {
       assert.deepEqual(await size("drawio.svg"), { width: 421, height: 181 });
       assert.deepEqual(await size("single-quotes.svg"), { width: 421, height: 181 });
       assert.deepEqual(await size("header.svg"), { width: 30, height: 20 });
+      assert.deepEqual(await size("spaced.svg"), { width: 30, height: 20 });
       assert.equal(await size("sizeless.svg"), null);
     } finally {
       process.chdir(cwd);

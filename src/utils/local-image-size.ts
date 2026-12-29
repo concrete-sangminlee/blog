@@ -42,6 +42,7 @@ export function localImageSize(src: string, base: string): Promise<{ width: numb
  */
 function svgHead(data: Buffer): Buffer {
   const tag = /<svg\s(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(data.toString("utf8"))?.[0] ?? "";
-  const size = [...tag.matchAll(/\s([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].filter(([, name = ""]) => /^(?:width|height|viewBox)$/.test(name));
-  return Buffer.from(`<svg ${size.map(([, name, value]) => ` ${name}=${value}`).join("")}>`);
+  const attributes = [...tag.matchAll(/\s([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')/g)];
+  const size = attributes.filter(([, name = ""]) => /^(?:width|height|viewBox)$/.test(name));
+  return Buffer.from(`<svg${size.map(([, name, value]) => ` ${name}=${value}`).join("")}>`);
 }
