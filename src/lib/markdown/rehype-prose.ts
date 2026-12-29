@@ -410,7 +410,8 @@ function keepFormula(node: Element, index: number, parent: Element | Root) {
     parent.children.splice(index + 1, 1);
   }
   const short = renderedText(node).length <= SHORT_FORMULA;
-  if (word.length === 1 && !(short && (drawnPart(node)?.children.length ?? 0) > 1)) return;
+  // Bold text and links always: in .glue they need no word joiner (typography.css).
+  if (word.length === 1 && hasClass(node, "katex") && !(short && (drawnPart(node)?.children.length ?? 0) > 1)) return;
   if (!short) loosen(node);
   parent.children[index] = span(short ? "glue whole" : "glue", word);
 }

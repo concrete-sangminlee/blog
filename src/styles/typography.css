@@ -607,9 +607,10 @@
   display: inline-block;
 }
 
-/* Not after a formula (.glue does it) or picture: right after a box the
-   browser draws the next letter as part of the joiner, in the link's colour. */
-.prose :where(:is(a, strong, em, :not(pre) > code):not(.heading-anchor, [data-footnote-ref], :has(> :is(img, .katex, .glue):last-child)))::after {
+/* Not after what ends in a formula or picture (.glue does it for formulas):
+   right after a box the browser draws the next letter as part of the joiner,
+   in the link's colour. */
+.prose :where(:is(a, strong, em, :not(pre) > code):not(.heading-anchor, [data-footnote-ref], .glue > *, :has(> img)))::after {
   content: "\2060";
   content: "\2060" / "";
 }
@@ -902,9 +903,9 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
   /* Not 0: on a screen of 2.6 pixels to the px, a line of the page showed below it. */
   inset: auto 0 -1px;
   width: 100%;
-  max-width: none;
+  max-width: 48rem;
   max-height: 60dvh;
-  margin: 0;
+  margin: 0 auto;
   padding: 0 1.5rem calc(1rem + env(safe-area-inset-bottom));
   overflow: auto;
   overscroll-behavior: contain;

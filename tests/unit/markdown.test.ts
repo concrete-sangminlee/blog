@@ -245,6 +245,8 @@ describe("rehypeProse particles", () => {
   it("keeps the particle after bold text or a link that ends in a formula", async () => {
     assert.equal(await glued(`<p><strong>${inline("K")}</strong>는 <a href="#a">기호 ${inline("\\kappa")}</a>도 크다</p>`), "‹K는› ‹기호 κ도› 크다");
     assert.equal(await glued(`<p><strong>얇은 보에서 요소가 만족할 조건 ${inline("a = b")}</strong>를</p>`), "‹(얇은 보에서 요소가 만족할 조건 )‹a=b›를›");
+    // Nothing touches it, but in .glue it needs no word joiner, which would take on what follows.
+    assert.equal(await glued(`<p><a href="#a">기호 ${inline("\\kappa")}</a> 값</p>`), "‹기호 κ› 값");
   });
 
   it("keeps a footnote number with the formula before it, and a particle after either", async () => {
