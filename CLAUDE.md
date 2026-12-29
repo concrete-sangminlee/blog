@@ -18,10 +18,13 @@ Do not propose or reintroduce any of these:
 
 - `src/lib/` holds framework-free rules shared by the build, `scripts/`, the admin and the unit tests. Change a rule there once rather than copying it.
   - `post-rules.ts`: frontmatter and line rules.
-  - `content-check.ts`: checks that need the real Markdown/MDX parser, including that every `#eq-…`/`#fig-…` link has a target.
-  - `markdown/`: rehype and remark plugins.
-  - `anchors.ts`: ids for numbered equations (`eq-…`, given in rehype-prose) and figures (`fig-…`, given in `<Figure>`), and the list behind the admin's "번호 링크" menu.
+  - `content-check.ts`: checks that need the real Markdown/MDX parser, including that every `#eq-…`/`#fig-…`/`#tbl-…` link has a target.
+  - `markdown/`: rehype and remark plugins. `syntax.ts` is the one list of parser plugins the build and the content check share.
+  - `anchors.ts`: ids for numbered equations and tables (`eq-…`, `tbl-…`, given in rehype-prose) and figures (`fig-…`, given in `<Figure>`), and the list behind the admin's "번호 링크" menu.
   - `citation.ts` (BibTeX and plain citations for `PostCite`) and `archive.ts` (year grouping for `/posts/`), both in `SITE_TIME_ZONE`.
+  - `decoded.ts` stands alone so that post pages don't load the chunk they would share with the admin.
+- `src/scripts/` holds a post page's browser scripts: `formulas.ts` (fitting), `references.ts` (previews of what a number points to) and `copy.ts`.
+- `src/utils/heading-font.ts` cuts the Korean heading font down to the characters headings use. A new `h1` to `h4` in a page or component must also go into its `FIXED` list, or `check:dist` fails.
 - `src/data/site.config.ts` is the single source for the site origin, base path, author and repository. `astro.config.ts` and `scripts/check-dist.mjs` read it; do not hardcode the URL elsewhere.
 - `src/admin/` is the browser admin. `main.ts` wires the UI; `autosave.ts` (autosave storage and three-way merge), `preview.ts` (preview transform) and `lines.ts` are pure and unit-tested in `tests/unit/admin-logic.test.ts`. Every save is one commit through GraphQL `createCommitOnBranch`, with the loaded blob SHAs as concurrency tokens.
 - Audit messages are written in Korean, and each says what to do.

@@ -675,13 +675,17 @@
   margin: 1.75rem 0;
 }
 
-/* On touch screens the copy button is always shown; Expressive Code's
-   40px button at 75% opacity covered the end of the first code line. */
+/* On touch screens the copy button is always shown, over the end of a long
+   first line: solid, so the code doesn't show through the icon. */
 @media (hover: none) {
   .prose .expressive-code .copy button {
     width: 2rem;
     height: 2rem;
-    opacity: 0.55;
+    opacity: 1;
+  }
+
+  .prose .expressive-code .copy button::after {
+    opacity: 0.6;
   }
 }
 

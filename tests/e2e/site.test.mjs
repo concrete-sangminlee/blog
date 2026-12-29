@@ -328,6 +328,8 @@ describe("fixture site in a browser", () => {
     await page.locator(".toc-inline a", { hasText: "결과 비교" }).click();
     await page.waitForFunction(() => location.hash === "#%EA%B2%B0%EA%B3%BC-%EB%B9%84%EA%B5%90" || decodeURIComponent(location.hash) === "#결과-비교");
     assert.equal(await page.locator(".toc-inline").getAttribute("open"), null, "inline TOC closes after a jump");
+    const copy = page.locator(".expressive-code .copy button").first();
+    assert.equal(await copy.evaluate((button) => getComputedStyle(button).opacity), "1", "code shows through the copy button");
     await page.context().close();
   });
 
