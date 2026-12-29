@@ -74,7 +74,7 @@ src/
   lib/          프레임워크 없는 공유 모듈 (사이트·스크립트·admin·테스트가 함께 사용)
     post-rules.ts   제한값, slug, 날짜, 감사 규칙
     frontmatter.ts  frontmatter 파싱/직렬화 (왕복 보존)
-    markdown/       rehype 플러그인 (섹션 링크, 표 래퍼 등)
+    markdown/       Markdown 문법 설정(syntax.ts: 빌드와 감사가 함께 씀), remark·rehype 플러그인 (섹션 링크, 표 래퍼 등)
   admin/        /admin/ 페이지 스크립트 (GitHub 클라이언트, 편집기)
   components/   Astro 컴포넌트 (mdx/: 글에서 쓰는 컴포넌트)
   utils/        Astro 전용 헬퍼 (컬렉션, 소셜 카드 렌더러)

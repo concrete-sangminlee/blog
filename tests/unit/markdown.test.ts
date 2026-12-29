@@ -3,13 +3,17 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { createProcessor } from "@mdx-js/mdx";
 import { fromHtml } from "hast-util-from-html";
 import { toHtml } from "hast-util-to-html";
 import katex from "katex";
+import { toHast } from "mdast-util-to-hast";
 import type { Root } from "hast";
 import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
 import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
 import remarkMathFlag from "../../src/lib/markdown/remark-math-flag.ts";
+import { SYNTAX_PLUGINS } from "../../src/lib/markdown/syntax.ts";
+import { RANGES } from "./ranges.ts";
 
 type Transformer = (tree: Root, file: { data: Record<string, unknown> }) => unknown;
 
@@ -17,6 +21,26 @@ async function run(html: string, plugins: [(options?: never) => Transformer, unk
   const tree = fromHtml(html, { fragment: true });
   for (const [plugin, options] of plugins) await plugin(options as never)(tree, { data: {} });
   return toHtml(tree);
+}
+
+for (const format of ["md", "mdx"] as const) {
+  describe(`SYNTAX_PLUGINS (.${format})`, () => {
+    const processor = createProcessor({ format, remarkPlugins: SYNTAX_PLUGINS });
+    const html = (body: string) => toHtml(toHast(processor.parse(body)));
+
+    it("keeps the ~ of a range, wherever it is written", () => {
+      for (const body of RANGES) {
+        assert.doesNotMatch(html(body), /<del>/, body);
+        assert.equal(html(body).split("~").length, body.split("~").length, body);
+      }
+    });
+
+    it("strikes through what stands between ~~", () => {
+      assert.equal(html("~~취소~~"), "<p><del>취소</del></p>");
+      assert.equal(html("~~취소(strike)~~는"), "<p><del>취소(strike)</del>는</p>");
+      assert.equal(html("24~30, ~~31~35 MPa~~, 40~50"), "<p>24~30, <del>31~35 MPa</del>, 40~50</p>");
+    });
+  });
 }
 
 describe("rehypeImageSize", () => {

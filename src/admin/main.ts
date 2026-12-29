@@ -32,7 +32,7 @@ import {
 import { brokenIncoming, describeIncoming, linkTargets, type IncomingLink, type Inspect } from "./crosslinks";
 import { afterFailedPoll } from "./deploy-watch";
 import { bodyLine } from "./lines";
-import { framePageLinks, mathExtensions, PREVIEW_STYLE, previewSource } from "./preview";
+import { framePageLinks, mathExtensions, PREVIEW_STYLE, previewSource, strikethrough } from "./preview";
 import { numberedTargets } from "@/lib/anchors";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
@@ -1833,7 +1833,7 @@ async function openPreview() {
 
   // CJK-friendly emphasis, as in the build: **굵게(bold)**는 is bold.
   const marked = new Marked({ gfm: true }, markedCjkFriendly());
-  marked.use({ extensions: mathExtensions(tex) });
+  marked.use({ extensions: mathExtensions(tex), tokenizer: strikethrough });
 
   // A .md post shows <Callout> and <Figure> as the plain tags they are there.
   const source = previewSource(ui.body.value, { mdx: targetFor(ui.slug.value.trim()).endsWith(".mdx") });

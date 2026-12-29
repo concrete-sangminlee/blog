@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { checkContent, inspectContent } from "../../src/lib/content-check.ts";
+import { RANGES } from "./ranges.ts";
 
 const rules = async (body: string, mdx = false) => (await checkContent(body, { mdx })).map((f) => `${f.severity}:${f.rule}`);
 
@@ -62,6 +63,12 @@ describe("checkContent: what readers would see literally", () => {
   it("parses CJK-friendly emphasis like the build, so these are clean", async () => {
     for (const body of ["**중요(important)**는 괄호로 끝난다.", "**“인용”**이라고 한다.", "값은 **12.5%**이다.", "~~취소(strike)~~는 어떤가.", "**`code`**를 쓴다."]) {
       assert.deepEqual(await checkContent(body), [], body);
+    }
+  });
+
+  it("has nothing to say about ranges written with ~", async () => {
+    for (const mdx of [false, true]) {
+      for (const body of RANGES) assert.deepEqual(await checkContent(body, { mdx }), [], body);
     }
   });
 
@@ -261,6 +268,7 @@ describe("checkContent: links and images check:dist would reject", () => {
         ["## 강성 $K$ 와 H<sub>2</sub>O", "강성-k-와-h2o"],
         ["## `solve()` 사용법: 정리", "solve-사용법-정리"],
         ["제목 밑줄\n---", "제목-밑줄"],
+        ["## 1~3층과 4~6층", "13층과-46층"],
         ["<details>\n\n### 안쪽 절\n\n</details>", "안쪽-절"],
       ] as const) {
         assert.deepEqual(await rules(`${heading}\n\n[절](#${id})`, mdx), [], heading);

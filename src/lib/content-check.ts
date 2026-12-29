@@ -3,22 +3,19 @@ import Slugger from "github-slugger";
 import { raw } from "hast-util-raw";
 import katex from "katex";
 import { toHast } from "mdast-util-to-hast";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { SKIP, visit } from "unist-util-visit";
 import { VFile } from "vfile";
 import { SITE } from "../data/site.config.ts";
 import { equationId, figureId, plainTag, TEX_TAG } from "./anchors.ts";
 import { decoded, hasFragment, PAGE_IDS, resolveSiteUrl, type SiteLink } from "./links.ts";
+import { SYNTAX_PLUGINS } from "./markdown/syntax.ts";
 import { INLINE_MATH, type Finding } from "./post-rules.ts";
 
 /**
  * Checks that need the real Markdown parser rather than line regexes: the
- * body is parsed exactly as the build parses it (MDX or Markdown, GFM,
- * math, CJK-friendly emphasis), so the audit, `npm run check` and the
- * admin's pre-save check see what readers will see.
+ * body is parsed exactly as the build parses it (MDX or Markdown, with
+ * the plugins of markdown/syntax.ts), so the audit, `npm run check` and
+ * the admin's pre-save check see what readers will see.
  *
  * - .mdx: syntax MDX rejects, import/export and `{…}` that would run as
  *   JavaScript, unknown components and bad <Callout>/<Figure> props, and
@@ -118,7 +115,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
 
   const processor = createProcessor({
     format: mdx ? "mdx" : "md",
-    remarkPlugins: [remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkMath],
+    remarkPlugins: SYNTAX_PLUGINS,
   });
   let tree: Node;
   try {

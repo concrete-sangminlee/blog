@@ -895,7 +895,7 @@ describe("admin", () => {
     await openPost(page);
     await page.fill(
       "#ed-body",
-      '## 코드\n\n```python\nimport numpy as np\nexport_value = 1\n```\n\n본문에 각주가 있다[^출처].\n\n<Callout type="tip">\n팁 내용\n</Callout>\n\n[^출처]: 출처 설명.\n',
+      '## 코드\n\n```python\nimport numpy as np\nexport_value = 1\n```\n\n본문에 각주가 있다[^출처].\n\n강도 24~30 MPa, 두께 150~200 mm, ~~취소(strike)~~는\n\n<Callout type="tip">\n팁 내용\n</Callout>\n\n[^출처]: 출처 설명.\n',
     );
     await page.click("#preview-btn");
     const frame = page.frameLocator("#preview-frame");
@@ -904,6 +904,7 @@ describe("admin", () => {
     assert.equal(await frame.locator("sup.fn-ref a").textContent(), "1");
     assert.match(await frame.locator(".footnotes li").textContent(), /출처 설명/);
     assert.equal(await frame.locator(".callout-tip strong").textContent(), "팁");
+    assert.deepEqual(await frame.locator("del").allTextContents(), ["취소(strike)"], "a range's ~ strikes nothing through");
     // An in-page link stays in the preview (it used to load the admin there).
     await frame.locator("sup.fn-ref a").click();
     await frame.locator(".footnotes li#fn-1:target").waitFor();
