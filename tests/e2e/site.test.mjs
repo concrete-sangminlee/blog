@@ -1110,13 +1110,182 @@ describe("fixture site in a browser", () => {
     assert.deepEqual(problems, []);
     await page.context().close();
 
+    // On touch the same tap opens the sheet (next test), not this box.
     const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const tap = phone.locator(".prose a[data-footnote-ref]").nth(1);
+    const tap = phone.locator("article .prose a[data-footnote-ref]").nth(1);
     await tap.scrollIntoViewIfNeeded();
     await tap.tap();
-    await phone.waitForFunction(() => location.hash === "#user-content-fn-1");
+    await phone.locator("#ref-sheet:popover-open").waitFor();
     assert.equal(await phone.locator("#fn-preview:visible").count(), 0);
     await phone.context().close();
+  });
+
+  it("shows what a number points to at the bottom of a touch screen, and keeps the reader's place", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    await fontsLoaded(page);
+    const sheet = page.locator("#ref-sheet:popover-open");
+    const link = (href) => page.locator(`article .prose a[href="${href}"]`).first();
+    const place = () => page.evaluate(() => [Math.round(scrollY), location.hash]);
+    const duplicates = () =>
+      page.evaluate(() => {
+        const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+        return ids.filter((id, i) => ids.indexOf(id) !== i);
+      });
+    for (const [locator, name, content, go] of [
+      [link("#eq-3.14"), "식 (3.14)", ".katex-display .eq-body", "본문에서 보기"],
+      // One line of a numbered block shows the whole block.
+      [link("#eq-3.16"), "식 (3.16)", ".katex-display .eq-body", "본문에서 보기"],
+      [link("#fig-1"), "그림 1", "figure img", "본문에서 보기"],
+      [link("#tbl-2"), "표 2", "figure table", "본문에서 보기"],
+      // A Korean label, whose id is percent-encoded.
+      [page.locator("article .prose a[data-footnote-ref]").first(), "각주 1", "p", "각주 목록에서 보기"],
+    ]) {
+      await locator.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 200));
+      const before = await place();
+      await locator.tap();
+      await sheet.waitFor();
+      assert.equal(await sheet.getAttribute("aria-label"), name);
+      assert.equal(await sheet.locator(".ref-sheet-bar strong").innerText(), name);
+      assert.equal(await sheet.locator(".ref-sheet-bar a").innerText(), go);
+      assert.equal(await sheet.locator(content).first().isVisible(), true, `${name} shows its ${content}`);
+      assert.equal(await sheet.locator("[data-footnote-backref]").count(), 0);
+      assert.deepEqual(await duplicates(), [], name);
+      assert.deepEqual(await place(), before, `${name} leaves the page where it was`);
+      assert.equal(await page.evaluate(() => document.activeElement.id), "ref-sheet");
+      const box = await sheet.boundingBox();
+      assert.ok(Math.abs(box.y + box.height - 844) < 1 && box.height <= 844 * 0.6 + 1, `${name}: ${JSON.stringify(box)}`);
+      // It stays while the reader scrolls, and a tap on the text closes it.
+      await page.evaluate(() => window.scrollBy(0, 100));
+      assert.equal(await sheet.isVisible(), true);
+      await page.touchscreen.tap(4, 90);
+      await sheet.waitFor({ state: "hidden" });
+      await page.waitForFunction((el) => document.activeElement === el, await locator.elementHandle());
+    }
+    // A finger's scroll is a gesture of its own, not a tap outside.
+    await link("#eq-3.14").tap();
+    await sheet.waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    const from = await page.evaluate(() => scrollY);
+    const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    for (let swipe = 0; swipe < 2; swipe++) {
+      await touch("touchStart", { x: 195, y: 460 });
+      for (let y = 420; y >= 140; y -= 40) await touch("touchMove", { x: 195, y });
+      await touch("touchEnd");
+    }
+    await page.waitForFunction((y) => scrollY > y + 500, from);
+    assert.equal(await sheet.isVisible(), true);
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+    assert.deepEqual(violations.map((v) => `${v.id} ${v.nodes[0]?.target}`), []);
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("goes from the sheet to the formula itself, and Back returns to the line", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    await fontsLoaded(page);
+    const link = page.locator('article .prose a[href="#tbl-1"]');
+    await link.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 700));
+    const before = await page.evaluate(() => scrollY);
+    await link.tap();
+    const sheet = page.locator("#ref-sheet:popover-open");
+    await sheet.locator(".ref-sheet-bar a").tap();
+    await page.waitForFunction(() => location.hash === "#tbl-1");
+    await sheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => Math.abs(document.getElementById("tbl-1").getBoundingClientRect().top - 80) < 20);
+    await page.goBack();
+    await page.waitForFunction((y) => location.hash === "" && Math.abs(scrollY - y) <= 5, before);
+
+    // A link cut off inside a percent escape leads nowhere, but breaks nothing.
+    await link.evaluate((a) => (a.href = "#eq-%E0"));
+    await page.locator('article .prose a[href="#eq-%E0"]').tap();
+    assert.equal(await sheet.count(), 0);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("shows a distant formula, figure or table beside its number with a mouse", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 850 } });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    await fontsLoaded(page);
+    // Fake timers: "no card" is checked after the time one would take to show.
+    await page.clock.install();
+    const card = page.locator("#fn-preview.ref-card");
+    const hover = async (locator, y) => {
+      await page.mouse.move(2, 400);
+      await page.clock.fastForward(1000);
+      await locator.evaluate((el, y) => window.scrollBy(0, el.getBoundingClientRect().top - y), y);
+      await locator.hover();
+      await page.clock.fastForward(1000);
+    };
+    const link = (href) => page.locator(`article .prose a[href="${href}"]`).first();
+    // Far from its target: a copy of the link stands in for a later mention.
+    await link("#eq-3.14").evaluate((el) => document.querySelector(".prose").firstElementChild.append(" ", el.cloneNode(true)));
+    for (const [href, y, content] of [["#eq-3.14", 300, ".katex-display"], ["#tbl-2", 700, "figure table"], ["#fig-1", 700, "figure img"]]) {
+      await hover(link(href), y);
+      await card.waitFor();
+      assert.equal(await card.locator(content).isVisible(), true);
+      assert.equal(await card.locator("[id]").count(), 0);
+      const box = await card.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 1360 && box.y >= 64 && box.y + box.height <= 850, `${href}: ${JSON.stringify(box)}`);
+    }
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    // The formula right above this line is on screen already.
+    await hover(page.locator('article .prose a[href="#eq-3.14"]').nth(1), 500);
+    assert.equal(await page.locator("#eq-3\\.14").evaluate((el) => el.getBoundingClientRect().top > 64), true);
+    assert.equal(await card.isVisible(), false);
+    // Nor does a pointer that only crosses the link open one.
+    await hover(link("#fig-1"), 700);
+    await card.waitFor();
+    await page.keyboard.press("Escape");
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    await link("#fig-1").hover();
+    await page.clock.fastForward(50);
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    assert.equal(await card.isVisible(), false);
+    // A click still goes there.
+    await hover(link("#eq-3.14"), 300);
+    await card.waitFor();
+    await link("#eq-3.14").click();
+    await page.waitForFunction(() => location.hash === "#eq-3.14");
+    assert.equal(await card.isVisible(), false);
+    assert.equal(await page.locator('[aria-describedby="fn-preview"]').count(), 1);
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    assert.equal(await page.locator('[aria-describedby="fn-preview"]').count(), 0);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+
+    // A figure the reader hasn't reached yet loads in the card, which grows then.
+    const { page: slow } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 520 }, reducedMotion: "reduce" });
+    let send;
+    const held = new Promise((resolve) => (send = resolve));
+    await slow.route("**/og/index.png?slow", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const early = slow.locator('article .prose a[href="#fig-1"]').first();
+    await slow.evaluate(() => {
+      document.querySelector("#fig-1 img").src += "?slow";
+      document.querySelector(".prose p").append(" ", document.querySelector('.prose a[href="#fig-1"]').cloneNode(true));
+    });
+    await early.hover();
+    const grown = slow.locator("#fn-preview.ref-card");
+    await grown.waitFor();
+    // The caption alone fits below the link; the figure doesn't.
+    const [caption, at] = [await grown.boundingBox(), await early.boundingBox()];
+    assert.ok(caption.y > at.y && caption.height < 100, JSON.stringify(caption));
+    send();
+    await slow.waitForFunction(() => {
+      const box = document.getElementById("fn-preview").getBoundingClientRect();
+      return box.height > 150 && box.top >= 64 && box.bottom <= innerHeight;
+    });
+    await slow.context().close();
   });
 
   it("does not open the footnote preview when the mouse follows a back link", async () => {
@@ -1263,16 +1432,40 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("shows a back-to-top button on long posts that returns to the title", async () => {
+  it("shows a back-to-top button that returns to the title, on a phone only while scrolling up", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 700 }, isMobile: true });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     const button = page.locator("#to-top");
+    /** Scrolls, and waits until the button has had its say. */
+    const scroll = (by) => page.evaluate((by) => new Promise((resolve) => {
+      window.addEventListener("scroll", () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
+      window.scrollBy(0, by);
+    }), by);
     assert.equal(await button.isVisible(), false);
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await scroll(1000);
+    await scroll(1000);
+    assert.equal(await button.isVisible(), false, "it would cover the text the reader goes on to");
+    await scroll(-4);
+    assert.equal(await button.isVisible(), false, "a jitter is not a change of direction");
+    await scroll(-4);
     await button.waitFor({ state: "visible" });
+    await scroll(300);
+    assert.equal(await button.isVisible(), false);
+    await scroll(-100);
+    await button.focus();
+    await scroll(300);
+    assert.equal(await button.isVisible(), true, "it stays while it has the focus");
     await button.click();
     await page.waitForFunction(() => window.scrollY < 10);
+    assert.equal(await button.isVisible(), false);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "post-article-title");
     await page.context().close();
+
+    // Beside the text of a wide window there is room for it.
+    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 } });
+    await wide.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await wide.locator("#to-top").waitFor({ state: "visible" });
+    await wide.context().close();
   });
 
   it("navigates between posts with the client router and keeps scripts alive", async () => {

@@ -33,7 +33,7 @@ export function extractExternalLinks(body: string, lineOffset = 0): { url: strin
   return [...seen].map(([url, line]) => ({ url, line }));
 }
 
-/** Ids the page around a post uses (layouts and components, checked by links.test.ts). */
+/** Ids the page around a post uses (layouts, components and scripts, checked by links.test.ts). */
 export const PAGE_IDS: ReadonlySet<string> = new Set([
   "cite-bibtex",
   "cite-heading",
@@ -42,6 +42,7 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "comments-status",
   "copy-toast",
   "disqus_thread",
+  "fn-preview",
   "image-zoom",
   "main-content",
   "menu-icon-close",
@@ -50,6 +51,7 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "mobile-nav",
   "post-article-title",
   "post-comments-heading",
+  "ref-sheet",
   "related-heading",
   "scroll-progress",
   "site-header",

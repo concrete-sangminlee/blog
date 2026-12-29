@@ -831,7 +831,8 @@
   outline: none;
 }
 
-/* Footnote preview (PostLayout): the note beside its number. */
+/* What a footnote number or "식 (11)" points to (references.ts): beside the
+   link with a mouse. */
 .fn-preview {
   position: absolute;
   z-index: 95;
@@ -847,9 +848,15 @@
   line-height: 1.65;
   color: var(--text-secondary);
   background: var(--bg-surface-hover);
+  --backdrop: var(--bg-surface-hover);
   border: 1px solid var(--border-hover);
   border-radius: 0.5rem;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.fn-preview.ref-card {
+  max-width: min(44rem, calc(100% - 1rem));
+  color: var(--text-primary);
 }
 
 .fn-preview[hidden] {
@@ -871,9 +878,88 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
   margin-bottom: 0;
 }
 
+/* On touch, at the bottom of the screen. */
+.ref-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 60dvh;
+  margin: 0;
+  padding: 0 1.5rem calc(1rem + env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+  --backdrop: var(--bg-surface-hover);
+  border: 0;
+  border-top: 1px solid var(--border-hover);
+  border-radius: 0.875rem 0.875rem 0 0;
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.ref-sheet:focus {
+  outline: none;
+}
+
+.ref-sheet:popover-open {
+  animation: sheet-in 0.18s ease-out;
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(1.5rem); opacity: 0; }
+}
+
+.ref-sheet-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3rem;
+  font-size: 0.8125rem;
+  background: var(--bg-surface-hover);
+}
+
+.ref-sheet-bar strong {
+  color: var(--text-primary);
+}
+
+.ref-sheet-bar a {
+  flex: none;
+  padding: 0.6rem 0;
+}
+
+.ref-sheet > :last-child {
+  margin-bottom: 0;
+}
+
+.ref-sheet > .ref-sheet-bar + * {
+  margin-top: 0.25rem;
+}
+
+/* A figure or table is a reminder here, not the place to study it. */
+:is(.fn-preview, .ref-sheet) :is(th, td) {
+  padding-block: 0.4rem;
+  line-height: 1.5;
+}
+
+.fn-preview img,
+.ref-sheet img {
+  display: block;
+  width: auto;
+  max-height: calc(50vh - 9rem);
+  margin: 0 auto;
+}
+
 @media print {
   .to-top,
   .post-cite,
+  .ref-sheet,
   .fn-preview {
     display: none !important;
   }
