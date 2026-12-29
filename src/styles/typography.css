@@ -262,8 +262,8 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* "9.95e-1" broke after its hyphen. */
-.prose td[align="right"] {
+/* "9.95e-1" broke after its hyphen. Markdown's `---:` comes out as a style. */
+.prose td:is([style*="text-align:right"], [align="right"]) {
   white-space: nowrap;
 }
 
@@ -290,8 +290,13 @@
     padding: 0.55rem 0.6rem;
   }
 
+  /* Flush with the text on both sides. */
   .prose :is(th, td):first-child {
     padding-left: 0;
+  }
+
+  .prose :is(th, td):last-child {
+    padding-right: 0;
   }
 
   /* What each row is about stays in sight while the numbers scroll under

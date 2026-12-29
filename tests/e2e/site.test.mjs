@@ -1002,16 +1002,30 @@ describe("fixture site in a browser", () => {
     await fontsLoaded(page);
     assert.match(await page.locator("figure#tbl-1 figcaption").innerText(), /^표 1\. 요소 수에 따른/);
     assert.equal(await page.locator("#tbl-2 .table-scroll").getAttribute("aria-label"), "표 2 (가로로 스크롤 가능)");
-    const small = await page.locator("#tbl-1").evaluate((figure) => {
-      const lines = (cell) => {
-        const range = document.createRange();
-        range.selectNodeContents(cell);
-        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
-      };
-      const scroller = figure.querySelector(".table-scroll");
-      return { wrapped: [...figure.querySelectorAll('td[align="right"]')].filter((cell) => lines(cell) > 1).map((cell) => cell.textContent), over: scroller.scrollWidth - scroller.clientWidth };
-    });
-    assert.deepEqual(small, { wrapped: [], over: 0 });
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const { values, wrapped, over } = await page.locator("#tbl-1").evaluate((figure) => {
+        const lines = (cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        const values = [...figure.querySelectorAll("td")].filter((cell) => getComputedStyle(cell).textAlign === "right");
+        // Pretendard is not loaded here: give the font standing in for it the same width of digits (0.614em).
+        const table = figure.querySelector("table");
+        table.style.fontSize = "";
+        const size = parseFloat(getComputedStyle(table).fontSize);
+        const probe = values[0].appendChild(Object.assign(document.createElement("span"), { textContent: "0000000000" }));
+        table.style.fontSize = `${(size * size * 6.14) / probe.getBoundingClientRect().width}px`;
+        probe.remove();
+        const scroller = figure.querySelector(".table-scroll");
+        return { values: values.length, wrapped: values.filter((cell) => lines(cell) > 1).map((cell) => cell.textContent), over: scroller.scrollWidth - scroller.clientWidth };
+      });
+      assert.equal(values, 20);
+      assert.deepEqual(wrapped, [], `@${width}px`);
+      if (width === 390) assert.equal(over, 0, "five columns fit a phone");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Seven columns scroll under the first one.
     const wide = page.locator("#tbl-2 .table-scroll");
