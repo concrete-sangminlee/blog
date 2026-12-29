@@ -87,9 +87,7 @@ export default function rehypeProse() {
         return SKIP;
       }
 
-      if (hasClass(node, "katex")) {
-        return parent && typeof index === "number" ? keepParticle(node, index, parent as Element | Root) : SKIP;
-      }
+      if (hasClass(node, "katex")) return SKIP;
 
       if (node.tagName === "table" && parent && typeof index === "number") {
         if (parent.type === "element" && hasClass(parent, "table-scroll")) return undefined;
@@ -341,37 +339,6 @@ function groupBrackets(boxes: ElementContent[]): ElementContent[] {
   return [...out, ...group];
 }
 
-/** Drawn length up to which an inline formula ("γ(ξ) = 0") stays on one line with its particle. */
-const SHORT_FORMULA = 12;
-
-/**
- * Keeps the particle or footnote number after an inline formula ("ξ에서")
- * and a bracket before it on the formula's line. Browsers may break beside
- * a formula's boxes whatever touches them, so the whole word is nowrap
- * (.glue), and only the boxes before the last one of a long formula may
- * still wrap (.loose).
- */
-function keepParticle(formula: Element, index: number, parent: Element | Root): typeof SKIP | [typeof SKIP, number] {
-  const before = parent.children[index - 1];
-  const after = parent.children[index + 1];
-  const open = before?.type === "text" ? (/[([{“‘"']+$/.exec(before.value)?.[0] ?? "") : "";
-  const tail = after?.type === "text" ? (/^[^\s([{“‘]+/.exec(after.value)?.[0] ?? "") : "";
-  const note = after?.type === "element" && isFootnoteRef(after) ? after : null;
-  if (!open && !tail && !note) return SKIP;
-  if (before?.type === "text") before.value = before.value.slice(0, before.value.length - open.length);
-  if (after?.type === "text") after.value = after.value.slice(tail.length);
-  visit(formula, "element", (html) => {
-    if (!hasClass(html, "katex-html")) return undefined;
-    if (html.children.length > 1 && renderedText(html).length > SHORT_FORMULA) {
-      html.children = [span("loose", html.children.slice(0, -1)), ...html.children.slice(-1)];
-    }
-    return SKIP;
-  });
-  const text = (value: string): ElementContent[] => (value ? [{ type: "text", value }] : []);
-  parent.children.splice(index, note ? 2 : 1, span("glue", [...text(open), formula, ...text(tail), ...(note ? [note] : [])]));
-  return [SKIP, index + 1];
-}
-
 /** A closing mark and the Hangul after it: browsers break between them even with word-break: keep-all. */
 const PARTICLE = /[)\]}%‰°′″℃”’」』】》〉][가-힣]+/gu;
 
@@ -388,11 +355,17 @@ export function particleParts(text: string): { text: string; glue: boolean }[] {
   return parts;
 }
 
-/** The same for "계수(rank)가" and "2.9%로" in plain text; code is left alone. */
+/** Keeps particles with what they follow, in text and after formulas; code is left alone. */
 function keepParticles(tree: Root) {
   visit(tree, (node, index, parent) => {
-    if (node.type === "element" && (/^(?:pre|code|script|style|svg|math)$/.test(node.tagName) || hasClass(node, "katex") || hasClass(node, "glue"))) return SKIP;
-    if (node.type !== "text" || !parent || typeof index !== "number") return undefined;
+    if (!parent || typeof index !== "number") return undefined;
+    if (node.type === "element") {
+      if (/^(?:pre|code|script|style|svg|math)$/.test(node.tagName) || hasClass(node, "katex-display")) return SKIP;
+      if (!endsInFormula(node)) return undefined;
+      keepFormula(node, index, parent as Element | Root);
+      return [hasClass(node, "katex") ? SKIP : CONTINUE, index + 1];
+    }
+    if (node.type !== "text") return undefined;
     const parts = particleParts(node.value);
     if (!parts.some((part) => part.glue)) return undefined;
     const nodes = parts.map(({ text, glue }): ElementContent => (glue ? span("glue", [{ type: "text", value: text }]) : { type: "text", value: text }));
@@ -401,8 +374,65 @@ function keepParticles(tree: Root) {
   });
 }
 
+/** Drawn length up to which an inline formula ("γ(ξ) = 0") stays on one line. */
+const SHORT_FORMULA = 12;
+
+/** Whether `node` is an inline formula, or bold text or a link that ends in one. */
+function endsInFormula(node: Element): boolean {
+  if (hasClass(node, "katex")) return true;
+  const last = node.children.at(-1);
+  return /^(?:strong|em|del|a)$/.test(node.tagName) && last?.type === "element" && endsInFormula(last);
+}
+
+/**
+ * Keeps what touches a formula on its line: a bracket before it, and the
+ * particle ("ξ에서") or footnote number after it. Browsers may break beside
+ * a formula's boxes whatever touches them, so the whole word goes in one
+ * .glue. A short one stays on one line (.whole); a long one may still wrap,
+ * except before its last box (.loose).
+ */
+function keepFormula(node: Element, index: number, parent: Element | Root) {
+  const word: ElementContent[] = [node];
+  const before = parent.children[index - 1];
+  const open = before?.type === "text" ? /[([{“‘"']+$/.exec(before.value)?.[0] : undefined;
+  if (before?.type === "text" && open) {
+    before.value = before.value.slice(0, -open.length);
+    word.unshift({ type: "text", value: open });
+  }
+  for (let next = parent.children[index + 1]; next; next = parent.children[index + 1]) {
+    if (next.type === "text") {
+      const value = /^[^\s([{“‘]+/.exec(next.value)?.[0] ?? "";
+      if (value) word.push({ type: "text", value });
+      next.value = next.value.slice(value.length);
+      if (next.value) break;
+    } else if (next.type === "element" && isFootnoteRef(next)) word.push(next);
+    else break;
+    parent.children.splice(index + 1, 1);
+  }
+  const short = renderedText(node).length <= SHORT_FORMULA;
+  if (word.length === 1 && !(short && (drawnPart(node)?.children.length ?? 0) > 1)) return;
+  if (!short) loosen(node);
+  parent.children[index] = span(short ? "glue whole" : "glue", word);
+}
+
+/** The part of a formula that is drawn; a line may break between its children. */
+function drawnPart(formula: Element): Element | undefined {
+  return formula.children.find((child): child is Element => child.type === "element" && hasClass(child, "katex-html"));
+}
+
+/** Lets a long formula, or the text that ends in one, wrap except before its last piece. */
+function loosen(node: Element) {
+  const formula = hasClass(node, "katex");
+  if (formula && renderedText(node).length <= SHORT_FORMULA) return;
+  const box = formula ? drawnPart(node) : node;
+  const last = box?.children.at(-1);
+  if (!box || !last) return;
+  if (box.children.length > 1) box.children = [span("loose", box.children.slice(0, -1)), last];
+  if (!formula && last.type === "element") loosen(last);
+}
+
 function span(className: string, children: ElementContent[]): Element {
-  return { type: "element", tagName: "span", properties: { className: [className] }, children };
+  return { type: "element", tagName: "span", properties: { className: className.split(" ") }, children };
 }
 
 function hasClass(node: Element, name: string): boolean {

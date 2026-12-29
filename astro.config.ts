@@ -137,8 +137,10 @@ export default defineConfig({
       ],
       remarkRehype: {
         footnoteLabel: "각주",
+        // Ends in the number shown beside the arrow of a note cited again
+        // ("↩2"): a link's name has to contain the text people see.
         footnoteBackLabel: (referenceIndex: number, rereferenceIndex: number) =>
-          `본문 ${referenceIndex + 1}${rereferenceIndex > 1 ? `-${rereferenceIndex}` : ""}번 위치로 돌아가기`,
+          `본문 ${referenceIndex + 1}번 위치로 돌아가기${rereferenceIndex > 1 ? ` ${rereferenceIndex}` : ""}`,
       },
     }),
   },

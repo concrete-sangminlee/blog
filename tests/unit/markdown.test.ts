@@ -233,14 +233,23 @@ describe("rehypeProse particles", () => {
     assert.equal(await glued(`<p>${inline("w")}(처짐)는</p>`), "w(처짐‹)는›", "a bracket after the formula may start a line");
   });
 
+  it("keeps a short formula whole even with nothing beside it", async () => {
+    assert.equal(await glued(`<p>${inline("a - b = 0")} 하나, ${inline("d = a_1 + b_1 + c_1 + e_1")} 값</p>`), "‹a−b=0› 하나, d=a1+b1+c1+e1 값");
+  });
+
   it("lets a long formula wrap, but not before its last piece", async () => {
     assert.equal(await glued(`<p>${inline("N_1 = (1 - x)/2")}이고</p>`), "‹N1=(1−x)/2이고›");
     assert.equal(await glued(`<p>${inline("d = a_1 + b_1 + c_1 + e_1")}다</p>`), "‹(d=a1+b1+c1+)e1다›");
   });
 
-  it("keeps a footnote number with the formula before it", async () => {
+  it("keeps the particle after bold text or a link that ends in a formula", async () => {
+    assert.equal(await glued(`<p><strong>${inline("K")}</strong>는 <a href="#a">기호 ${inline("\\kappa")}</a>도 크다</p>`), "‹K는› ‹기호 κ도› 크다");
+    assert.equal(await glued(`<p><strong>얇은 보에서 요소가 만족할 조건 ${inline("a = b")}</strong>를</p>`), "‹(얇은 보에서 요소가 만족할 조건 )‹a=b›를›");
+  });
+
+  it("keeps a footnote number with the formula before it, and a particle after either", async () => {
     const ref = '<sup><a href="#fn-1" data-footnote-ref>1</a></sup>';
-    assert.equal(await glued(`<p>${inline("x")}${ref} 끝</p>`), "‹x1› 끝");
+    assert.equal(await glued(`<p>${inline("x")}${ref} 끝, ${inline("y")}에서${ref} 끝, ${inline("z")}${ref}는 끝</p>`), "‹x1› 끝, ‹y에서1› 끝, ‹z1는› 끝");
   });
 
   it("keeps the particle after a bracket, quote or % in plain text, and leaves code alone", async () => {

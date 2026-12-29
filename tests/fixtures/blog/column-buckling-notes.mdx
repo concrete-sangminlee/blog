@@ -78,7 +78,7 @@ $$
 \mathbf{K} = \begin{bmatrix} \dfrac{12EI}{\ell^3} - \dfrac{6P}{5\ell} & \dfrac{6EI}{\ell^2} - \dfrac{P}{10} & -\dfrac{12EI}{\ell^3} + \dfrac{6P}{5\ell} & \dfrac{6EI}{\ell^2} - \dfrac{P}{10} \\[1em] \dfrac{6EI}{\ell^2} - \dfrac{P}{10} & \dfrac{4EI}{\ell} - \dfrac{2P\ell}{15} & -\dfrac{6EI}{\ell^2} + \dfrac{P}{10} & \dfrac{2EI}{\ell} + \dfrac{P\ell}{30} \end{bmatrix} \tag{3.18}
 $$
 
-조사는 앞의 식과 같은 줄에 남아야 한다. 요소 길이 $\ell$에서 자연좌표 $\xi \in [-1, 1]$에서 정의한 형상함수 $N_1 = (1 - \xi)/2$와 $N_2 = (1 + \xi)/2$를 쓰면 처짐 $v$는 절점 값 $v_1$과 $v_2$로, 기울기 $v'$은 $(v_2 - v_1)/\ell$로 정해진다. 축력 $P$가 임계 하중 $P_{cr}$에 가까워지면 $\det \mathbf{K}$가 0으로 가고, `det(K)`를 계산해 보면 **기하 강성(geometric stiffness)**이 휨 강성을 지워 나가는 것이 보인다. 두 항의 비는 $P\ell^2/EI$($\ell$은 요소 길이)로 정리된다[^한계].
+조사는 앞의 식과 같은 줄에 남아야 한다. 요소 길이 $\ell$에서 자연좌표 $\xi \in [-1, 1]$에서 정의한 형상함수 $N_1 = (1 - \xi)/2$와 $N_2 = (1 + \xi)/2$를 쓰면 처짐 $v$는 절점 값 $v_1$과 $v_2$로, 기울기 $v'$은 $(v_2 - v_1)/\ell$로 정해진다. 축력 $P$가 임계 하중 $P_{cr}$에 가까워지면 $\det \mathbf{K}$가 0으로 가고, `det(K)`를 계산해 보면 **기하 강성(geometric stiffness)**이 휨 강성을 지워 나가는 것이 보인다. 두 항의 비는 $P\ell^2/EI$($\ell$은 요소 길이)로 정리된다[^한계]. **축력 $P$**가 커질수록 [세장비 $\lambda$](/blog/structural-analysis-notes/)도 중요해지고, $v = 0$ 상태가 불안정해지며, 각주 번호[^한계]와 만난 조사도 다음 줄로 넘어가지 않는다.
 
 ### 요소 수와 오차
 

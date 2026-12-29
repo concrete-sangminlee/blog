@@ -17,18 +17,21 @@ export function fitFormulas(root: ParentNode): HTMLElement[] {
   // for every formula.
   const fits = formulas.map((formula) => {
     const row = formula.parentElement as HTMLElement;
-    const numberWidth = row.querySelector(":scope > .katex-tag > :last-child")?.getBoundingClientRect().width ?? 0;
-    const now = Number(formula.style.getPropertyValue("--fit") || 1);
+    const number = row.querySelector(":scope > .katex-tag > :last-child");
+    const numberWidth = number ? number.getBoundingClientRect().width + parseFloat(getComputedStyle(number).marginLeft) : 0;
+    // The numbers of several rows shrink with the rows, a single one doesn't.
+    const shrinks = number?.matches(".vlist-t") ? numberWidth : 0;
+    const now = Number(row.style.getPropertyValue("--fit") || 1);
     // 3px: the padding at the formula's end, and rounding.
-    const room = row.clientWidth - numberWidth - 3;
+    const room = row.clientWidth - (numberWidth - shrinks) - 3;
     for (const width of widths(formula)) {
-      const fit = (room / width) * now;
+      const fit = (room / (width + shrinks)) * now;
       if (fit >= 1) return "";
       if (fit >= SMALLEST) return String(Math.floor(fit * 100) / 100);
     }
     return "";
   });
-  formulas.forEach((formula, i) => formula.style.setProperty("--fit", fits[i] ?? ""));
+  formulas.forEach((formula, i) => formula.parentElement?.style.setProperty("--fit", fits[i] ?? ""));
   return formulas;
 }
 

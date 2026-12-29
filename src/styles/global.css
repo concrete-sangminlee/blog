@@ -185,7 +185,10 @@ body::after {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not 0.01ms: every element would then have a transition, and a script
+       that measures right after a style change would read the old value. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
     /* A delay would still hold staggered cards invisible. */
     animation-delay: 0s !important;
     scroll-behavior: auto !important;

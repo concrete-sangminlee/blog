@@ -342,13 +342,14 @@
   font-size: 0.8em;
 }
 
+/* The word joiners keep the number on the line of the word before it, and a
+   particle after it ("각주[1]는") on the line of the number. */
 .prose [data-footnote-ref]::before {
-  /* The word joiner keeps the number on the line of the word before it. */
   content: "\2060[";
 }
 
 .prose [data-footnote-ref]::after {
-  content: "]";
+  content: "]\2060";
 }
 
 .prose .footnotes {
@@ -527,6 +528,11 @@
   scrollbar-color: var(--border-hover) transparent;
 }
 
+/* The numbers of an align block are as far apart as its rows. */
+.prose .katex-tag > .vlist-t {
+  font-size: calc(1em * var(--fit, 1));
+}
+
 /* Statements that \qquad sets apart: each starts a line of its own where
    they don't all fit on one. */
 .prose .eq-body:has(> .eq-part) {
@@ -558,7 +564,7 @@
 }
 
 .prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
-  padding-left: 1.25em;
+  margin-left: 1.25em;
 }
 
 /* A column of numbers (rows of an align block) sticks out by KaTeX's
@@ -577,7 +583,7 @@
   }
 
   .prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
-    padding-left: 0.75em;
+    margin-left: 0.75em;
   }
 }
 
@@ -591,12 +597,19 @@
   white-space: nowrap;
 }
 
-.glue .loose {
+.glue .loose,
+.glue.whole {
   white-space: normal;
 }
 
-.prose :where(a:not(.heading-anchor, [data-footnote-ref], :has(> img)), strong, em)::after,
-.prose :where(:not(pre) > code)::after {
+/* An inline-block wraps only when it is wider than the column. */
+.glue.whole {
+  display: inline-block;
+}
+
+/* Not after a formula (.glue does it) or picture: right after a box the
+   browser draws the next letter as part of the joiner, in the link's colour. */
+.prose :where(:is(a, strong, em, :not(pre) > code):not(.heading-anchor, [data-footnote-ref], :has(> :is(img, .katex, .glue):last-child)))::after {
   content: "\2060";
   content: "\2060" / "";
 }

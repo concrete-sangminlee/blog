@@ -461,7 +461,7 @@ describe("fixture site in a browser", () => {
         assert.equal(rows.length, 4);
         for (const { name, number, formula } of rows) {
           assert.ok(number.right <= column.right + 0.5 && formula.left >= column.left - 0.5, `${at} ${name} ends at ${number.right}, the column at ${column.right}`);
-          assert.ok(number.left >= formula.right, `${at} ${name} starts at ${number.left}, before its formula ends (${formula.right})`);
+          assert.ok(number.left >= formula.right + 8, `${at} ${name} starts at ${number.left}, its formula ends at ${formula.right}`);
         }
         // Two integrals and a sum of fractions wrap instead of scrolling.
         if (width >= 360) {
@@ -479,7 +479,8 @@ describe("fixture site in a browser", () => {
   });
 
   it("shrinks a formula that is a little too wide, and centres one that fits", async () => {
-    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 900 } });
+    // Without motion, as the script must not measure a size that is still changing.
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 900 }, reducedMotion: "reduce" });
     await fontsLoaded(page);
     const lines = await page.evaluate(() =>
       [...document.querySelectorAll(".katex-display")].map((el) => {
@@ -490,7 +491,7 @@ describe("fixture site in a browser", () => {
           short: boxes.at(-1).right - boxes[0].left < column.width * 0.7,
           offCentre: (boxes[0].left + boxes.at(-1).right) / 2 - (column.left + column.right) / 2,
           wrapped: boxes.some((b, i) => i > 0 && b.left < boxes[i - 1].right - 1),
-          fit: el.querySelector(".eq-body").style.getPropertyValue("--fit"),
+          fit: el.querySelector(".katex-html").style.getPropertyValue("--fit"),
         };
       }),
     );
@@ -499,19 +500,34 @@ describe("fixture site in a browser", () => {
       assert.ok(!wrapped && fit === "", `formula ${i + 1} is on one line at its own size`);
       if (short) assert.ok(Math.abs(offCentre) < 2, `formula ${i + 1} is ${offCentre}px off centre`);
     }
-    // Narrow the column until the first numbered formula is a tenth too wide.
+    /** Narrows the column until a formula is a tenth too wide, and waits for it to be fitted. */
+    const narrow = async (formula, scales) => {
+      await formula.evaluate((el, scales) => {
+        const width = [...el.querySelectorAll(".katex-base")].reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+        const beside = el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right;
+        const number = el.parentElement.querySelector(".katex-tag > :last-child");
+        const numberWidth = Math.min(beside, number.getBoundingClientRect().width + parseFloat(getComputedStyle(number).marginLeft));
+        document.querySelector(".prose").style.width = `${scales ? (width + numberWidth) * 0.9 : width * 0.9 + numberWidth}px`;
+        dispatchEvent(new Event("resize"));
+      }, scales);
+      await page.waitForFunction((el) => el.parentElement.style.getPropertyValue("--fit") !== "", await formula.elementHandle());
+      return formula.evaluate((el) => ({ fit: Number(el.parentElement.style.getPropertyValue("--fit")), over: el.scrollWidth - el.clientWidth, height: el.offsetHeight, focusable: el.tabIndex === 0 }));
+    };
     const formula = page.locator("#eq-3\\.17 .eq-body");
-    const full = await formula.evaluate((el) => {
-      const width = [...el.querySelectorAll(".katex-base")].reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
-      const beside = el.parentElement.querySelector(".katex-tag > :last-child").getBoundingClientRect().width;
-      document.querySelector(".prose").style.width = `${width * 0.9 + beside}px`;
-      dispatchEvent(new Event("resize"));
-      return el.offsetHeight;
-    });
-    await page.waitForFunction(() => document.querySelector("#eq-3\\.17 .eq-body").style.getPropertyValue("--fit") !== "");
-    const fitted = await formula.evaluate((el) => ({ fit: Number(el.style.getPropertyValue("--fit")), over: el.scrollWidth - el.clientWidth, height: el.offsetHeight }));
+    const full = await formula.evaluate((el) => el.offsetHeight);
+    const fitted = await narrow(formula, false);
     assert.ok(fitted.fit > 0.85 && fitted.fit < 0.9, `--fit is ${fitted.fit}`);
     assert.ok(fitted.over <= 0 && fitted.height <= full, "it is still on one line");
+    assert.equal(fitted.focusable, false, "it doesn't scroll, so Tab passes it by");
+
+    // The numbers of an align block shrink with its rows, or they would drift apart.
+    const rows = page.locator(".katex-display:has(#eq-3\\.16) .eq-body");
+    assert.ok((await narrow(rows, true)).fit > 0.8);
+    const offsets = await rows.evaluate((el) => {
+      const equals = [...el.querySelectorAll(".mrel")].map((sign) => sign.getBoundingClientRect().bottom);
+      return ["eq-3.15", "eq-3.16"].map((id, i) => document.getElementById(id).getBoundingClientRect().bottom - equals[i]);
+    });
+    assert.ok(Math.abs(offsets[0] - offsets[1]) < 0.5, `the numbers sit ${offsets}px off their rows`);
     await page.context().close();
   });
 
@@ -585,55 +601,82 @@ describe("fixture site in a browser", () => {
     }
   });
 
-  it("starts no line with a lone particle", async () => {
-    for (const width of [360, 390, 430]) {
-      const { page } = await open("/blog/column-buckling-notes/", { viewport: { width, height: 740 } });
-      await fontsLoaded(page);
-      const { lone, glued } = await page.evaluate(() => {
-        const lone = [];
-        let glued = 0;
-        for (const block of document.querySelectorAll(".prose p, .prose li, .prose figcaption")) {
-          // Each visible character, or formula box, with the one before it.
-          let before = null;
-          const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-          while (walker.nextNode()) {
-            const node = walker.currentNode;
-            if (node.parentElement.closest(".katex-mathml")) continue;
-            const box = node.parentElement.closest(".katex-base");
-            if (box) {
-              before = { char: "식", rect: box.getBoundingClientRect() };
-              continue;
+  it("starts no line with a lone particle, and breaks no short formula", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 430, height: 740 } });
+    await fontsLoaded(page);
+    // In a column this narrow a line breaks wherever it may (but not inside a word for want of room).
+    const breaks = await page.addStyleTag({ content: ".prose { width: 1px } .prose * { overflow-wrap: normal !important } .glue.whole { white-space: nowrap }" });
+    const { lone, glued } = await page.evaluate(() => {
+      const lone = [];
+      let glued = 0;
+      for (const block of document.querySelectorAll(".prose p, .prose li, .prose figcaption")) {
+        // Each visible character, or formula box, with the one before it.
+        let before = null;
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (node.parentElement.closest(".katex-mathml")) continue;
+          const box = node.parentElement.closest(".katex-base");
+          if (box) {
+            before = { char: "식", rect: box.getBoundingClientRect() };
+            continue;
+          }
+          for (let i = 0; i < node.length; i++) {
+            const range = document.createRange();
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const char = node.data[i];
+            const rect = range.getBoundingClientRect();
+            if (/[가-힣]/.test(char) && before && /[^\s가-힣]|식/.test(before.char) && !/[-/·.,:]/.test(before.char)) {
+              glued++;
+              if (rect.left < before.rect.left && rect.top > before.rect.top) lone.push(`${before.char}|${node.data.slice(i, i + 8)}`);
             }
-            for (let i = 0; i < node.length; i++) {
-              const range = document.createRange();
-              range.setStart(node, i);
-              range.setEnd(node, i + 1);
-              const char = node.data[i];
-              const rect = range.getBoundingClientRect();
-              if (/[가-힣]/.test(char) && before && /[^\s가-힣]|식/.test(before.char) && !/[-/·.,:]/.test(before.char)) {
-                glued++;
-                if (rect.right <= before.rect.left && rect.top > before.rect.top) lone.push(node.data.slice(i, i + 8));
-              }
-              before = { char, rect };
-            }
+            before = { char, rect };
           }
         }
-        return { lone, glued };
-      });
-      assert.ok(glued > 15, `the fixture has ${glued} particles after a formula, link, code or bracket`);
-      assert.deepEqual(lone, [], `@${width}px`);
-      // What holds a particle to a link would be an empty line below a linked picture.
-      const below = await page.evaluate(() => {
-        const link = document.createElement("a");
-        link.href = "/blog/";
-        link.innerHTML = '<img alt="" width="100" height="50" style="margin: 0">';
-        const paragraph = document.querySelector(".prose").appendChild(document.createElement("p"));
-        paragraph.append(link);
-        return paragraph.getBoundingClientRect().bottom - link.firstChild.getBoundingClientRect().bottom;
-      });
-      assert.ok(below < 1, `${below}px below a linked picture`);
-      await page.context().close();
-    }
+      }
+      return { lone, glued };
+    });
+    assert.ok(glued > 20, `the fixture has ${glued} particles after a formula, link, code or bracket`);
+    assert.deepEqual(lone, []);
+    await breaks.evaluate((style) => style.remove());
+
+    const { count, split, wide } = await page.evaluate(() => {
+      const prose = document.querySelector(".prose");
+      const inline = [...prose.querySelectorAll(":not(.katex-display) > .katex")].map((formula) => [...formula.querySelectorAll(".katex-base")]);
+      const short = inline.filter((boxes) => boxes.length > 1 && boxes.map((box) => box.textContent).join("").length <= 12);
+      const split = new Set();
+      // Every width of a phone's column.
+      for (let width = 382; width >= 260; width -= 2) {
+        prose.style.width = `${width}px`;
+        for (const boxes of short) {
+          const lefts = boxes.map((box) => box.getBoundingClientRect().left);
+          if (lefts.some((left, i) => i > 0 && left < lefts[i - 1])) split.add(`${boxes[0].parentElement.textContent} @${width}px`);
+        }
+      }
+      // With large text a word can be wider than the column: then it has to wrap.
+      prose.style.width = "5.5rem";
+      const edge = prose.getBoundingClientRect().right;
+      const wide = short.filter((boxes) => boxes.at(-1).closest(".glue")?.getBoundingClientRect().right > edge + 1).map((boxes) => boxes[0].parentElement.textContent);
+      return { count: short.length, split: [...split], wide };
+    });
+    assert.ok(count >= 3, `${count} short formulas of several boxes`);
+    assert.deepEqual(split, []);
+    assert.deepEqual(wide, []);
+    // With Pretendard (not loaded here) Chromium would draw the particle after this link in the link's colour.
+    const joiner = await page.locator('.prose a[href="/blog/structural-analysis-notes/"]:has(.katex)').evaluate((a) => getComputedStyle(a, "::after").content);
+    assert.equal(joiner, "none");
+    // What holds a particle to a link would be an empty line below a linked picture.
+    const below = await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/blog/";
+      link.innerHTML = '<img alt="" width="100" height="50" style="margin: 0">';
+      const paragraph = document.querySelector(".prose").appendChild(document.createElement("p"));
+      paragraph.append(link);
+      return paragraph.getBoundingClientRect().bottom - link.firstChild.getBoundingClientRect().bottom;
+    });
+    assert.ok(below < 1, `${below}px below a linked picture`);
+    await page.context().close();
   });
 
   it("prints code, tables and collapsed details in full on light paper", async () => {
