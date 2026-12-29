@@ -283,6 +283,18 @@ async function openTitled(page, title) {
   await editorReady(page);
 }
 
+/** Lose the reply to the next commit and stay offline from there on, reads included, until online(). */
+async function offlineAfterCommit(page) {
+  let offline = false;
+  await page.route("https://api.github.com/graphql", async (route) => {
+    if (offline) return route.abort("internetdisconnected");
+    if ((route.request().postData() ?? "").includes("createCommitOnBranch")) offline = loseReply !== null;
+    await route.fallback();
+  });
+  loseReply = "abort";
+  return { online: () => (offline = false) };
+}
+
 /** A body long enough to publish, with three sections. */
 const LONG = ["## 하나", "가".repeat(400), "## 둘", "나".repeat(400), "## 셋", "다".repeat(200)].join("\n\n");
 
@@ -526,6 +538,7 @@ describe("admin", () => {
     await openPost(page);
     page.__promptAnswer = "틀린 제목";
     await page.click("#delete-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "제목이 일치하지 않아" }).waitFor();
     assert.equal(commits.length, 0);
     page.__promptAnswer = "'유레카' 순간의 진실";
     await page.click("#delete-btn");
@@ -1351,6 +1364,226 @@ describe("admin", () => {
     assert.equal(pushes.length, 2);
     assert.doesNotMatch(await saved.textContent(), /이제 /);
     assert.deepEqual(page.__dialogs, []);
+  });
+
+  // Each acts on a post that another device linked to after this tab loaded its list.
+  for (const [what, act, refusal] of [
+    ["deleting a post", () => page.click("#delete-btn"), "삭제하지 않았습니다"],
+    [
+      "making a post a draft",
+      async () => {
+        await page.check("#ed-draft");
+        await page.click("#save-btn");
+      },
+      "초안으로 돌리지 않았습니다",
+    ],
+    [
+      "renaming a section",
+      async () => {
+        page.__refuse = /다른 글이 링크하고 있는 절/;
+        await page.fill("#ed-body", LONG.replace("## 둘", "## 둘째"));
+        await page.click("#save-btn");
+      },
+      "저장하지 않았습니다. 절 제목을",
+    ],
+  ]) {
+    it(`sees a link added elsewhere since the list was loaded when ${what}`, async () => {
+      repo.set(`${DIR}/beam.mdx`, { text: publishedPost("보의 처짐을 다룬 글"), sha: "beam0" });
+      await openTitled(page, "보의 처짐을 다룬 글");
+      repo.set(`${DIR}/linking.mdx`, { text: publishedPost("그 글로 링크하는 글", `${LONG}\n\n[둘째 절](/blog/beam/#둘)을 보라.`), sha: "link0" });
+      page.__promptAnswer = "보의 처짐을 다룬 글";
+      await act();
+      await page.locator("#editor-status", { hasText: refusal }).waitFor();
+      assert.equal(pushes.length, 0);
+    });
+  }
+
+  it("won't publish a link to a post unpublished elsewhere since the list was loaded", async () => {
+    repo.set(`${DIR}/beam.mdx`, { text: publishedPost("보의 처짐을 다룬 글"), sha: "beam0" });
+    repo.set(`${DIR}/other.mdx`, { text: publishedPost("링크를 넣을 글의 제목"), sha: "other0" });
+    await openTitled(page, "링크를 넣을 글의 제목");
+    repo.set(`${DIR}/beam.mdx`, { text: publishedPost("보의 처짐을 다룬 글").replace("draft: false", "draft: true"), sha: "beam1" });
+    await page.fill("#ed-body", `${LONG}\n\n[보의 처짐](/blog/beam/)을 보라.`);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "점검 오류" }).waitFor();
+    assert.match(await page.locator("#audit-list").textContent(), /본문 13행\/blog\/beam\/로 가는 링크가 있지만 발행된 글 중에 그 주소가 없습니다/);
+    assert.equal(pushes.length, 0);
+  });
+
+  it("keeps an image that another post began to use since the list was loaded", async () => {
+    const image = "public/images/eureka/beam-11111111.webp";
+    repo.set(image, { text: "", sha: "i1" });
+    await openPost(page);
+    repo.set(`${DIR}/copy.mdx`, { text: KOREAN_POST.replace("영화 속", "![보](/blog/images/eureka/beam-11111111.webp)\n\n영화 속"), sha: "copy0" });
+    page.__promptAnswer = "'유레카' 순간의 진실";
+    await page.click("#delete-btn");
+    await page.locator("#list-status", { hasText: "글을 삭제했습니다" }).waitFor();
+    assert.deepEqual(pushes.map((push) => push.paths), [[`${DIR}/eureka.mdx`]]);
+    assert.ok(repo.has(image));
+  });
+
+  it("doesn't report a draft renamed elsewhere as deleted", async () => {
+    await openPost(page);
+    repo.set(`${DIR}/eureka-moment.mdx`, { text: KOREAN_POST, sha: "moved0" });
+    repo.delete(`${DIR}/eureka.mdx`);
+    page.__promptAnswer = "'유레카' 순간의 진실";
+    await page.click("#delete-btn");
+    await page.locator('#editor-status[data-tone="error"]', { hasText: "그사이 바뀌었거나" }).waitFor();
+    assert.equal(await page.locator("#view-editor").isVisible(), true);
+    assert.ok(repo.has(`${DIR}/eureka-moment.mdx`));
+    assert.equal(pushes.length, 0);
+  });
+
+  it("returns to the list on the first 목록 after Back or Forward crossed an old editor entry", async () => {
+    const list = page.locator("#view-list:not([hidden]) .post-open");
+    const leave = async () => {
+      await page.click("#back-btn");
+      await list.first().waitFor();
+    };
+    // Forward to the editor just left, then into a post and out again.
+    await openPost(page);
+    await leave();
+    await page.goForward();
+    await list.first().waitFor();
+    await openPost(page);
+    await leave();
+
+    // The same over the entry of a post that was deleted.
+    repo.set(`${DIR}/second.mdx`, { text: KOREAN_POST.replace("'유레카' 순간의 진실", "두 번째 글의 제목입니다"), sha: "sha-second" });
+    await openTitled(page, "유레카");
+    page.__promptAnswer = "'유레카' 순간의 진실";
+    await page.click("#delete-btn");
+    await page.locator("#list-status", { hasText: "글을 삭제했습니다" }).waitFor();
+    await page.goBack();
+    await page.locator("#list-status", { hasText: "1개의 글" }).waitFor();
+    await openPost(page);
+    await leave();
+  });
+
+  for (const [what, title, text] of [
+    ["an edit of a published post", "고쳐서 저장한 글의 제목", publishedPost("고쳐서 저장한 글의 제목")],
+    ["publishing a draft", "'유레카' 순간의 진실", publishedPost("'유레카' 순간의 진실").replace("draft: false", "draft: true")],
+  ]) {
+    it(`offers no autosave of ${what} that landed without a reply`, async () => {
+      repo.set(`${DIR}/eureka.mdx`, { text, sha: "sha1" });
+      await openTitled(page, title);
+      await page.fill("#ed-desc", "커밋은 되었지만 응답을 받지 못한 채 연결이 끊긴 경우입니다.");
+      if (await page.isChecked("#ed-draft")) await page.uncheck("#ed-draft");
+      const { online } = await offlineAfterCommit(page);
+      await page.click("#save-btn");
+      await page.locator('#editor-status[data-tone="error"]').waitFor({ timeout: 15_000 });
+      assert.equal(pushes.length, 1);
+      assert.equal((await autosaves(page, `${DIR}/eureka.mdx`)).length, 1, "kept while it isn't known to be saved");
+      online();
+      await page.reload();
+      await signIn(page);
+      assert.equal(await page.locator(".badge", { hasText: "자동 저장본" }).count(), 0);
+      assert.deepEqual(await autosaves(page, `${DIR}/eureka.mdx`), []);
+      await openPost(page);
+      await editorReady(page);
+      problems.length = 0;
+    });
+  }
+
+  it("doesn't leave the last deploy's result next to a save confirmed without a reply", async () => {
+    await openPost(page);
+    await page.fill("#ed-desc", "처음 저장하고 배포가 끝날 때까지 기다리는 설명입니다.");
+    await page.click("#save-btn");
+    const deployed = page.locator('#deploy-status[data-tone="success"]');
+    await deployed.waitFor({ timeout: 20_000 });
+
+    // A refused save leaves it: that deploy is still the last one.
+    const text = repo.get(`${DIR}/eureka.mdx`);
+    repo.set(`${DIR}/eureka.mdx`, { text: KOREAN_POST, sha: "sha-other" });
+    await page.fill("#ed-desc", "두 번째로 저장하는데 응답을 받지 못하는 설명입니다.");
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]').waitFor();
+    assert.equal(await deployed.isVisible(), true);
+
+    repo.set(`${DIR}/eureka.mdx`, text);
+    loseReply = "502";
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="success"]').waitFor();
+    assert.equal(pushes.length, 2);
+    assert.equal(await page.locator("#deploy-status").isVisible(), false);
+    problems.length = 0;
+  });
+
+  it("still says which post to fix when the save is confirmed only at the next try", async () => {
+    repo.set(`${DIR}/beam.mdx`, { text: publishedPost("보의 처짐을 다룬 글"), sha: "beam0" });
+    repo.set(`${DIR}/linking.mdx`, { text: publishedPost("그 글로 링크하는 글", `${LONG}\n\n[둘째 절](/blog/beam/#둘)을 보라.`), sha: "link0" });
+    await openTitled(page, "보의 처짐을 다룬 글");
+    await page.fill("#ed-body", LONG.replace("## 둘", "## 둘째"));
+    const { online } = await offlineAfterCommit(page);
+    await page.click("#save-btn");
+    await page.locator('#editor-status[data-tone="error"]').waitFor({ timeout: 15_000 });
+    online();
+    await page.click("#save-btn");
+    const saved = page.locator('#editor-status[data-tone="success"]');
+    await saved.waitFor();
+    assert.match(await saved.textContent(), /이제 “그 글로 링크하는 글” 글 본문 13행\(#둘\)의 링크를/);
+    assert.equal(pushes.length, 1);
+    problems.length = 0;
+  });
+
+  it("doesn't open a preview over the list after Back", async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    await page.route(/\/_astro\/marked\.esm\.[^/]*\.js$/, async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.evaluate(() => {
+      const open = HTMLDialogElement.prototype.showModal;
+      window.__opened = [];
+      HTMLDialogElement.prototype.showModal = function () {
+        window.__opened.push(document.getElementById("view-list").hidden ? "over the editor" : "over the list");
+        open.call(this);
+      };
+    });
+    await openPost(page);
+    await page.click("#preview-btn");
+    await page.goBack();
+    await page.locator("#view-list:not([hidden]) .post-open").first().waitFor();
+    release();
+    // The first preview's turn comes before that of one asked for later.
+    await openPost(page);
+    await page.click("#preview-btn");
+    await page.locator("#preview-dialog[open]").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__opened), ["over the editor"]);
+  });
+
+  it("doesn't open a post that was still loading when Back was pressed", async () => {
+    let answer;
+    const held = new Promise((resolve) => (answer = resolve));
+    const isLoad = (request) => /eureka\.mdx/.test(request.postData() ?? "") && /Blob/.test(request.postData() ?? "");
+    await page.route("https://api.github.com/graphql", async (route) => {
+      if (isLoad(route.request())) await held;
+      await route.fallback();
+    });
+    const asked = page.waitForRequest(isLoad);
+    await page.locator(".post-open").first().click();
+    const request = await asked;
+    await page.goBack();
+    await page.locator("#view-list:not([hidden]) .post-open").first().waitFor();
+    answer();
+    await (await request.response()).finished();
+    // By the time a later request is answered, the post has been dealt with.
+    await page.click("#refresh-btn");
+    await page.locator("#list-status", { hasText: "1개의 글" }).waitFor();
+    assert.equal(await page.locator("#view-editor").isVisible(), false);
+  });
+
+  it("counts in its message what the list it points to shows", async () => {
+    await openPost(page);
+    await page.fill("#ed-body", "이 식은 항상 성립하고 누구나 안다.\n\n자료는 https://example.com/data에서 받았다.");
+    await page.click("#save-btn");
+    const saved = page.locator('#editor-status[data-tone="success"]');
+    await saved.waitFor();
+    const shown = await page.locator("#audit-list li").count();
+    assert.ok(shown > 1, "the line rules found something too");
+    assert.match(await page.locator("#audit-summary").textContent(), new RegExp(`확인 ${shown}개`));
+    assert.match(await saved.textContent(), new RegExp(`점검 목록에 확인할 점이 ${shown}개 있습니다`));
   });
 
   it("shows what only the parser finds after a save, until the text changes", async () => {
