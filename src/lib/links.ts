@@ -60,6 +60,8 @@ export interface SiteLink {
   /** Fragment as written, without the "#". */
   hash: string;
   line: number;
+  /** An image without a size of its own: the build reads it from the file. */
+  measured?: boolean;
 }
 
 export type ResolvedUrl =

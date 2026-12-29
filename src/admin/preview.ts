@@ -3,7 +3,7 @@
  * renders. Framework-free so it is unit-tested in Node.
  */
 
-import type { TokenizerAndRendererExtension } from "marked";
+import type { TokenizerAndRendererExtension, TokenizerObject } from "marked";
 import { equationId, figureId, plainTag, TEX_TAG } from "../lib/anchors.ts";
 
 /** A display formula with the ids the build gives its `\tag{…}` numbers, so links to them work. */
@@ -52,6 +52,9 @@ export function mathExtensions(render: (tex: string, displayMode: boolean) => st
     },
   ];
 }
+
+/** Only "~~" strikes through, as in the build; a single "~" is a range (24~30 MPa). */
+export const strikethrough: TokenizerObject = { del: (src) => (src.startsWith("~~") ? false : undefined) };
 
 /**
  * Point in-page links at the preview itself. A srcdoc frame resolves "#x"
