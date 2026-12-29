@@ -39,6 +39,16 @@ function contentOf(target: HTMLElement): Node[] {
 
 let showTimer = 0;
 let hideTimer = 0;
+/** The link whose target the box shows, or showed last. */
+let shown: HTMLAnchorElement | null = null;
+
+/** The box describes the link only while it shows the link's target. */
+function describe(link: HTMLAnchorElement | null) {
+  if (shown && isNote(shown)) shown.setAttribute("aria-describedby", "footnote-label");
+  else shown?.removeAttribute("aria-describedby");
+  shown = link;
+  link?.setAttribute("aria-describedby", "fn-preview");
+}
 
 function previewBox(): HTMLElement {
   let box = document.getElementById("fn-preview");
@@ -70,12 +80,12 @@ function showPreview(link: HTMLAnchorElement) {
   if (!isNote(link) && top >= Math.max(0, header) && bottom <= window.innerHeight) return;
   window.clearTimeout(hideTimer);
   const box = previewBox();
-  if (!box.hidden && link.getAttribute("aria-describedby") === box.id) return;
+  if (!box.hidden && link === shown) return;
   box.className = isNote(link) ? "fn-preview prose" : "fn-preview ref-card prose";
   box.replaceChildren(...contentOf(target));
   box.hidden = false;
   fitFormulas(box);
-  link.setAttribute("aria-describedby", box.id);
+  describe(link);
   place(box, link);
   // A figure further down may not have loaded: the box grows when it does.
   box.querySelectorAll("img").forEach((img) => img.addEventListener("load", () => place(box, link), { once: true }));
@@ -97,10 +107,7 @@ function hidePreview() {
   hideTimer = window.setTimeout(() => {
     const box = document.getElementById("fn-preview");
     if (box) box.hidden = true;
-    document.querySelectorAll<HTMLAnchorElement>('[aria-describedby="fn-preview"]').forEach((link) => {
-      if (isNote(link)) link.setAttribute("aria-describedby", "footnote-label");
-      else link.removeAttribute("aria-describedby");
-    });
+    describe(null);
   }, 150);
 }
 
@@ -140,8 +147,8 @@ document.addEventListener("click", (event) => {
 });
 
 /* Touch: a tap opens the sheet and leaves the reader where they were. It
-   stays while they scroll; a tap outside, Escape or the link in its bar
-   closes it. */
+   stays while they scroll; a tap outside, Escape or either control in its
+   bar closes it. */
 
 /** The link whose target the sheet shows. */
 let opener: HTMLAnchorElement | null = null;
@@ -179,9 +186,15 @@ function openSheet(link: HTMLAnchorElement, target: HTMLElement) {
   const go = document.createElement("a");
   go.href = link.getAttribute("href") ?? "";
   go.textContent = isNote(link) ? "각주 목록에서 보기" : "본문에서 보기";
-  bar.append(title, go);
-
   const sheet = sheetBox();
+  // A screen reader has no "outside" to tap, and iOS before 18.3 ignores that tap.
+  const close = document.createElement("button");
+  close.type = "button";
+  close.setAttribute("aria-label", "닫기");
+  close.textContent = "×";
+  close.addEventListener("click", () => sheet.hidePopover());
+  bar.append(title, go, close);
+
   sheet.setAttribute("aria-label", name);
   sheet.replaceChildren(bar, ...contentOf(target));
   if (!sheet.matches(":popover-open")) sheet.showPopover();

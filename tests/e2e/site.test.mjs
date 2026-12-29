@@ -1122,6 +1122,17 @@ describe("fixture site in a browser", () => {
     await preview.waitFor({ state: "visible" });
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "hidden" });
+    // Back and forth between two numbers, faster than the box closes: it shows the one it ends on.
+    const back = await page.evaluate(() => {
+      const [first, second] = document.querySelectorAll("article .prose a[data-footnote-ref]");
+      for (const link of [first, second, first]) {
+        link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        if (link === first && second.getAttribute("aria-describedby") === "fn-preview") return "both numbers claim the box";
+        link.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+      }
+      return document.getElementById("fn-preview").textContent;
+    });
+    assert.match(back, /한국어 라벨을 쓴 각주/);
     assert.deepEqual(problems, []);
     await page.context().close();
 
@@ -1168,7 +1179,7 @@ describe("fixture site in a browser", () => {
       assert.deepEqual(await place(), before, `${name} leaves the page where it was`);
       assert.equal(await page.evaluate(() => document.activeElement.id), "ref-sheet");
       const box = await sheet.boundingBox();
-      assert.ok(Math.abs(box.y + box.height - 844) < 1 && box.height <= 844 * 0.6 + 1, `${name}: ${JSON.stringify(box)}`);
+      assert.ok(Math.abs(box.y + box.height - 844) <= 1 && box.height <= 844 * 0.6 + 1, `${name}: ${JSON.stringify(box)}`);
       // It stays while the reader scrolls, and a tap on the text closes it.
       await page.evaluate(() => window.scrollBy(0, 100));
       assert.equal(await sheet.isVisible(), true);
@@ -1176,6 +1187,11 @@ describe("fixture site in a browser", () => {
       await sheet.waitFor({ state: "hidden" });
       await page.waitForFunction((el) => document.activeElement === el, await locator.elementHandle());
     }
+    // Not everyone can tap outside it: a screen reader has no "outside".
+    await link("#eq-3.14").tap();
+    await sheet.getByRole("button", { name: "닫기" }).tap();
+    await sheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("href") === "#eq-3.14");
     // A finger's scroll is a gesture of its own, not a tap outside.
     await link("#eq-3.14").tap();
     await sheet.waitFor();

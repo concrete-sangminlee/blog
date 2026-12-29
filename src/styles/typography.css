@@ -886,7 +886,8 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
 /* On touch, at the bottom of the screen. */
 .ref-sheet {
   position: fixed;
-  inset: auto 0 0;
+  /* Not 0: on a screen of 2.6 pixels to the px, a line of the page showed below it. */
+  inset: auto 0 -1px;
   width: 100%;
   max-width: none;
   max-height: 60dvh;
@@ -923,7 +924,6 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
   z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 1rem;
   min-height: 3rem;
   font-size: 0.8125rem;
@@ -931,12 +931,25 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
 }
 
 .ref-sheet-bar strong {
+  flex: 1;
   color: var(--text-primary);
 }
 
 .ref-sheet-bar a {
   flex: none;
   padding: 0.6rem 0;
+}
+
+.ref-sheet-bar button {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  /* Lines the × up with the text's right edge. */
+  margin-right: -1rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 
 .ref-sheet > :last-child {
