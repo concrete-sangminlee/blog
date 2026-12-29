@@ -5,7 +5,7 @@
  * little less keeps a line whole that would otherwise break or scroll.
  */
 
-import { decoded } from "@/lib/links";
+import { decoded } from "@/lib/decoded";
 
 /** Below this share of its size a formula would be hard to read. */
 const SMALLEST = 0.8;

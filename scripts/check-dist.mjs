@@ -10,8 +10,8 @@
  * - og:image files exist and generated cards are exactly 1200×630 PNGs;
  * - the sitemap lists only pages that exist, and never the admin or 404;
  * - each page stays within a gzipped weight budget for HTML, render-
- *   blocking CSS and entry JS (fonts and images load lazily, so they're
- *   not counted).
+ *   blocking CSS and entry JS with everything it imports (fonts, images
+ *   and import() load later, so they're not counted).
  *
  *   node scripts/check-dist.mjs [dist-dir]
  */
@@ -207,9 +207,15 @@ async function checkPage(file) {
   const assets = new Set(
     [...html.matchAll(/<(?:link\b[^>]*\brel="stylesheet"[^>]*\bhref|script\b[^>]*\bsrc)="(\/blog\/_astro\/[^"]+)"/g)].map((m) => m[1]),
   );
+  // A Set visits what is added on the way: a shared chunk loads with the
+  // script that imports it, though no tag names it.
   for (const asset of assets) {
     const file = await resolveFile(asset);
-    if (file) weights[asset.endsWith(".css") ? "css" : "js"] += gz(await readFile(file));
+    if (!file) continue;
+    const content = await readFile(file);
+    weights[asset.endsWith(".css") ? "css" : "js"] += gz(content);
+    if (!asset.endsWith(".js")) continue;
+    for (const [, name] of content.toString().matchAll(/\b(?:from|import)\s*["'`]\.\/([^"'`]+\.js)["'`]/g)) assets.add(`${path.posix.dirname(asset)}/${name}`);
   }
   // Every named view transition adds a ~2.4 KB style block to <head>; a
   // list that names all its cards grows by that per post.

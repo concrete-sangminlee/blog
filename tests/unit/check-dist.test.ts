@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,7 +22,7 @@ function png(width: number, height: number): Buffer {
 }
 
 /** Run check-dist on a one-page site and return what it reported. */
-function check(body: string, { image = "/og/default.png", size = [1200, 630] as [number, number] } = {}) {
+function check(body: string, { image = "/og/default.png", size = [1200, 630] as [number, number], scripts = {} as Record<string, string> } = {}) {
   const dist = mkdtempSync(path.join(temp, "site-"));
   const page = `<!DOCTYPE html><html lang="ko"><head><title>글</title>
 <meta name="description" content="열 글자가 넘는 설명입니다.">
@@ -32,6 +33,7 @@ function check(body: string, { image = "/og/default.png", size = [1200, 630] as 
     "images/a.png": png(10, 10),
     [image.slice(1)]: png(...size),
     "sitemap-index.xml": "<sitemapindex></sitemapindex>",
+    ...Object.fromEntries(Object.entries(scripts).map(([name, code]) => [`_astro/${name}`, code])),
   };
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dist, name)), { recursive: true });
@@ -120,5 +122,18 @@ describe("check-dist: og:image size", () => {
   it("holds generated cards to 1200×630", () => {
     passes("", { image: "/og/beam.png" });
     reports(/og\/beam\.png is 800×400, expected 1200×630/, "", { image: "/og/beam.png", size: [800, 400] });
+  });
+});
+
+describe("check-dist: page weight", () => {
+  // Hex digits compress to about half their length.
+  const heavy = `// ${randomBytes(30 * 1024).toString("hex")}`;
+  const entry = '<script type="module" src="/blog/_astro/page.js"></script>';
+
+  it("counts what a page's script imports, but not what it loads later", () => {
+    passes(entry, { scripts: { "page.js": 'import("./late.js");', "late.js": heavy } });
+    for (const code of ['import{a}from"./shared.js";', "import a from `./shared.js`", 'import"./middle.js";']) {
+      reports(/entry JS is 3\d\.\d KB gzipped/, entry, { scripts: { "page.js": code, "middle.js": 'export*from"./shared.js";', "shared.js": heavy } });
+    }
   });
 });

@@ -1,5 +1,8 @@
 import { SITE } from "../data/site.config.ts";
+import { decoded } from "./decoded.ts";
 import { maskCode, type Finding } from "./post-rules.ts";
+
+export { decoded };
 
 /**
  * Every external http(s) URL a post body links to or embeds: Markdown links
@@ -153,12 +156,4 @@ export function checkSiteLinks(links: readonly SiteLink[], site: SiteContents): 
 /** Browsers try a fragment as written, then percent-decoded. */
 export function hasFragment(ids: ReadonlySet<string>, fragment: string): boolean {
   return ids.has(fragment) || ids.has(decoded(fragment)) || PAGE_IDS.has(decoded(fragment));
-}
-
-export function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
