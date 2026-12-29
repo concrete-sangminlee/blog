@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import PageIntro from "@/components/PageIntro.astro";
+import SectionHeader from "@/components/SectionHeader.astro";
 import { href } from "@/utils/paths";
 import { formatDateShort, toSiteIso } from "@/lib/dates";
 import { getAllPosts } from "@/utils/posts";
@@ -36,7 +37,7 @@ const index = JSON.stringify([
 
     {recent.length > 0 && (
       <section class="recent" aria-labelledby="recent-heading">
-        <h2 id="recent-heading" class="recent-title">최근 글</h2>
+        <SectionHeader headingId="recent-heading" title="최근 글" />
         <ul>
           {recent.map((post) => (
             <li>
@@ -75,13 +76,6 @@ const index = JSON.stringify([
     margin: 3.5rem 0 0;
   }
 
-  .recent-title {
-    margin-bottom: 0.75rem;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-
   .recent ul {
     list-style: none;
     margin: 0;
@@ -112,7 +106,7 @@ const index = JSON.stringify([
 
   .recent time {
     flex-shrink: 0;
-    font-size: 0.8rem;
+    font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }

@@ -395,7 +395,7 @@ describe("fixture site in a browser", () => {
   });
 
   it("lists posts as rows of text that open the post wherever they are clicked", async () => {
-    const TITLE = "\'어텐션\'은 무엇을 보는가: 가중합으로 다시 읽기";
+    const TITLE = "'어텐션'은 무엇을 보는가: 가중합으로 다시 읽기";
     for (const viewport of [{ width: 1360, height: 900 }, { width: 390, height: 844 }]) {
       const { page } = await open("/blog/posts/", { viewport });
       await page.waitForLoadState("networkidle");
@@ -405,6 +405,15 @@ describe("fixture site in a browser", () => {
       // The link is the title, not the date, tags and description too.
       assert.equal(await row.getByRole("link").count(), 1);
       assert.equal(await row.getByRole("link", { name: TITLE, exact: true }).count(), 1);
+      // Keyboard focus rings the whole row, clear of the text.
+      await page.locator("#site-header nav a").last().focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const ring = await row.locator("a").evaluate((a) => {
+        const { outlineStyle, left, right, top, bottom } = getComputedStyle(a, "::after");
+        return { focused: a === document.activeElement, title: getComputedStyle(a).outlineStyle, row: outlineStyle, left, right, top, bottom };
+      });
+      assert.deepEqual(ring, { focused: true, title: "none", row: "solid", left: "-12px", right: "-12px", top: "0px", bottom: "0px" });
       for (const part of [".post-card-meta time", ".post-card-desc"]) {
         await page.goto(`${server.origin}/blog/posts/`);
         const box = await row.locator(part).boundingBox();
@@ -430,12 +439,14 @@ describe("fixture site in a browser", () => {
         return {
           left: [".wordmark", "h1", ".post-card-title", ".prose p", ".footer p"].map((s) => text(s)?.left).filter((x) => x !== undefined),
           right: ["#site-header nav a:last-child", ".footer li:last-child a"].map((s) => text(s).right),
+          end: document.querySelector(".footer").getBoundingClientRect().top - ([...document.querySelectorAll(".post-card")].at(-1)?.getBoundingClientRect().bottom ?? NaN),
           margin: [".post-card-meta time", ".toc-sticky nav a"].map((s) => text(s)?.left).find((x) => x !== undefined && x > 0),
         };
       });
     const spread = (xs) => Math.max(...xs) - Math.min(...xs);
     for (const width of [1360, 1024, 390]) {
       const margins = [];
+      const ends = [];
       for (const pathname of ["/blog/", "/blog/posts/", "/blog/about/", "/blog/nope/", "/blog/structural-analysis-notes/"]) {
         const { page } = await open(pathname, { viewport: { width, height: 900 } });
         const e = await edges(page);
@@ -444,8 +455,10 @@ describe("fixture site in a browser", () => {
           assert.ok(spread(e.right) <= 1, `${pathname} @${width}: right edges at ${e.right}`);
           if (e.margin) margins.push(e.margin);
         }
+        if (e.end) ends.push(e.end);
         await page.context().close();
       }
+      assert.ok(ends.length === 2 && spread(ends) <= 1, `space under the lists @${width}: ${ends}`);
       // Dates in a list stand where a post has its table of contents.
       if (width >= 1024) assert.ok(margins.length === 3 && spread(margins) <= 1, `margin column @${width}: ${margins}`);
     }

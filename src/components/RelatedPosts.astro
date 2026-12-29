@@ -1,4 +1,5 @@
 ---
+import SectionHeader from "@/components/SectionHeader.astro";
 import { href } from "@/utils/paths";
 import { formatDateShort, toSiteIso } from "@/lib/dates";
 import type { BlogPost } from "@/utils/posts";
@@ -12,7 +13,7 @@ const { posts } = Astro.props;
 
 {posts.length > 0 && (
   <section class="related mt-16" aria-labelledby="related-heading">
-    <h2 id="related-heading" class="related-title">관련 글</h2>
+    <SectionHeader headingId="related-heading" title="관련 글" />
     <ul class="related-list">
       {posts.map((post) => (
         <li>
@@ -29,13 +30,6 @@ const { posts } = Astro.props;
 )}
 
 <style>
-  .related-title {
-    margin: 0 0 1rem;
-    font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-
   .related-list {
     list-style: none;
     margin: 0;
@@ -68,7 +62,7 @@ const { posts } = Astro.props;
 
   .related-date {
     flex-shrink: 0;
-    font-size: 0.8rem;
+    font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }

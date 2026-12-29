@@ -149,6 +149,16 @@ const postHref = href(`/${post.id}/`);
     color: var(--accent);
   }
 
+  /* So the focus ring goes around the row, with room beside the text. */
+  .post-card-title a:focus-visible {
+    outline: none;
+  }
+
+  .post-card-title a:focus-visible::after {
+    inset-inline: -0.75rem;
+    outline: 2px solid var(--accent);
+  }
+
   .post-card-desc {
     max-width: 40rem;
     margin: 0.5rem 0 0;

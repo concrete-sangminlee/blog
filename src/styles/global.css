@@ -244,7 +244,7 @@ a:hover {
 }
 
 .text-muted-sm {
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -299,8 +299,8 @@ a:hover {
   color: var(--text-muted);
 }
 
-.content-section {
-  margin-bottom: 4rem;
+.content-section + .content-section {
+  margin-top: 4rem;
 }
 
 .empty-state {
