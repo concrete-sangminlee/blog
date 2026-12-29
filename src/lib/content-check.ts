@@ -20,7 +20,8 @@ import { INLINE_MATH, type Finding } from "./post-rules.ts";
  * - .mdx: syntax MDX rejects, import/export and `{…}` that would run as
  *   JavaScript, unknown components and bad <Callout>/<Figure> props, and
  *   indented lines that would be a code block in .md but are text here.
- * - .md: <Callout> and <Figure>, which only .mdx turns into components.
+ * - .md: <Callout> and <Figure>, which only .mdx turns into components,
+ *   and words in angle brackets that vanish as unknown tags.
  * - Prices whose "$" the parser pairs up as math.
  * - TeX that KaTeX can't render (the build would fail), TeX the parser
  *   drops, and `|` that splits a table's cells or drops them.
@@ -203,11 +204,13 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
         checkTable(node, body, add);
         break;
       case "html": {
-        const component = /<(Callout|Figure)\b/.exec((node.value ?? "").replace(/<!--[\s\S]*?-->/g, ""))?.[1];
+        const html = (node.value ?? "").replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, " "));
+        const component = /<(Callout|Figure)\b/.exec(html)?.[1];
         if (component) {
           const instead = component === "Figure" ? "그림이 나오지 않습니다. ![설명](주소)로" : "상자 없이 글자만 나옵니다. > 인용으로";
           add("publish", node, "mdx-component", `<${component}>는 .mdx 글에서만 동작합니다. .md에서는 ${instead} 쓰거나, 파일 확장자를 .mdx로 바꾸세요`);
         }
+        checkUnclosedTags(html, node, body, add);
         break;
       }
       case "paragraph":
@@ -371,8 +374,8 @@ function undefinedName(program: unknown): string | null {
   return null;
 }
 
-/** A {…} value that runs no code: numbers, strings, and arrays and objects of them. */
-function plainData(expression: unknown): boolean {
+/** A {…} value that runs no code: a number, a string or a boolean, and with `nested` also arrays and objects of them. */
+function plainData(expression: unknown, nested: boolean): boolean {
   const node = expression as Estree | null | undefined;
   switch (node?.type) {
     case "Literal":
@@ -380,15 +383,19 @@ function plainData(expression: unknown): boolean {
     case "TemplateLiteral":
       return (node["expressions"] as unknown[]).length === 0;
     case "UnaryExpression":
-      return plainData(node["argument"]);
+      return plainData(node["argument"], nested);
     case "BinaryExpression":
     case "LogicalExpression":
-      return plainData(node["left"]) && plainData(node["right"]);
+      return plainData(node["left"], nested) && plainData(node["right"], nested);
     case "ArrayExpression":
-      return (node["elements"] as unknown[]).every((element) => element === null || plainData(element));
+      return nested && (node["elements"] as unknown[]).every((element) => element === null || plainData(element, nested));
     case "ObjectExpression":
-      return (node["properties"] as Estree[]).every(
-        (property) => property.type === "Property" && property["kind"] === "init" && !property["computed"] && !property["method"] && plainData(property["value"]),
+      return (
+        nested &&
+        (node["properties"] as Estree[]).every(
+          (property) =>
+            property.type === "Property" && property["kind"] === "init" && !property["computed"] && !property["method"] && plainData(property["value"], nested),
+        )
       );
     default:
       return false;
@@ -477,14 +484,21 @@ function checkJsx({ name, node, attributes }: Tag, add: Add) {
       continue;
     }
     if (/^on/i.test(attribute.name ?? "")) continue; // reported as active HTML
+    if (attribute.name === "children") {
+      // Astro draws an object here ({"astro:jsx": true, type: "script", …}) as a real tag.
+      add("error", node, "active-html", `<${name}>에 children 속성을 쓸 수 없습니다(안의 태그가 점검 없이 실행됨). 내용은 <${name}>와 </${name}> 사이에 쓰세요`);
+      continue;
+    }
     if (typeof attribute.value !== "object" || attribute.value === null) continue; // "…" or no value
     const expression = (attributeProgram(attribute.value)?.["body"] as Estree[] | undefined)?.[0]?.["expression"];
     const missing = undefinedName(expression);
     if (missing) {
       add("error", node, "mdx-expression", `<${name}>의 ${attribute.name}에 쓴 ${missing}은(는) 글에 없는 변수라 빌드가 실패합니다. {…} 대신 따옴표로 값을 직접 쓰세요`);
-    } else if (!plainData(expression)) {
-      // No variable, but still code: [].constructor.constructor("…")() runs in the build.
-      add("error", node, "mdx-expression", `<${name}>의 ${attribute.name}에 쓴 {…}는 빌드 때 JavaScript로 실행됩니다. 값은 따옴표나 {600}, {{border: 0}}처럼 숫자와 글자로만 쓰세요`);
+    } else if (!plainData(expression, attribute.name === "style")) {
+      // No variable, but still code: [].constructor.constructor("…")() runs
+      // in the build. Only style takes an object; in a caption one stops it.
+      const example = attribute.name === "style" ? "{{border: 0}}처럼" : "따옴표나 {600}처럼";
+      add("error", node, "mdx-expression", `<${name}>의 ${attribute.name}에 쓴 {…}는 빌드 때 JavaScript로 실행됩니다. 값은 ${example} 숫자와 글자로만 쓰세요`);
     }
   }
   if (name === "Callout" && attributes.has("type") && !(CALLOUT_TYPES as readonly string[]).includes(attributes.get("type") ?? "")) {
@@ -516,6 +530,26 @@ function checkElement({ name, node, jsx, attributes }: Tag, base: string, add: A
   const sized = ["width", "height"].every((key) => attributes.has(key) && /^\d+$/.test(attributes.get(key) ?? "0"));
   if (attributes.get("src")?.startsWith(`${base}images/`) && !sized) {
     add("publish", node, "image-size", "<img>에 width와 height를 숫자로 모두 적어 주세요(없으면 그림이 뜰 때 화면이 밀립니다). ![설명](주소)로 쓰면 크기가 자동으로 들어갑니다");
+  }
+}
+
+/** Tags that have no end, or whose end HTML lets out. */
+const OPEN_TAGS = new Set(
+  "area base br col embed hr img input link meta source track wbr p li dt dd tr td th thead tbody tfoot colgroup option".split(" "),
+);
+
+/**
+ * `vector<double>` and `<your-name>` in .md: a word in angle brackets is a
+ * tag to Markdown, so it vanishes from the sentence. A tag that was meant
+ * is closed somewhere. (.mdx reports these as syntax errors.)
+ */
+function checkUnclosedTags(html: string, node: Node, body: string, add: Add) {
+  for (const { 0: tag, 1: name = "", index } of html.matchAll(/<([a-z][\w:-]*)(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)) {
+    const known = name.toLowerCase();
+    if (tag.endsWith("/>") || OPEN_TAGS.has(known) || ACTIVE_ELEMENTS.has(known) || RAW_TEXT_ELEMENTS.has(known)) continue;
+    if (/^(?:Callout|Figure)$/.test(name) || new RegExp(`</${name}\\s*>`, "i").test(body)) continue;
+    const line = (node.position?.start.line ?? 1) + html.slice(0, index).split("\n").length - 1;
+    add("warning", line, "html-tag", `<${name}>는 태그로 읽혀 글에서 사라집니다. 글자라면 백틱으로 감싸거나 \\<로 쓰고, 태그라면 </${name}>로 닫으세요`);
   }
 }
 

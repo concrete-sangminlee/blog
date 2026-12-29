@@ -462,6 +462,29 @@ describe("checkContent: ways around the active HTML check", () => {
     for (const mdx of [false, true]) assert.deepEqual(await rules(body, mdx), ["error:active-html"]);
   });
 
+  it("rejects a children attribute, which Astro draws as live tags", async () => {
+    const image = '{"astro:jsx":true,type:"img",props:{src:"/blog/og/index.png",alt:"a",width:1200,height:630,onload:"alert(1)"}}';
+    for (const body of [
+      '<div children={{"astro:jsx":true,type:"script",props:{children:"alert(1)"}}} />',
+      `<div children={${image}} />`,
+      `<div children={[${image}]} />`,
+      `글 <span children={${image}} /> 끝`,
+      `<Callout children={${image}} />`,
+      '<div children="글" />',
+    ]) {
+      assert.deepEqual(await rules(body, true), ["error:active-html"], body);
+    }
+  });
+
+  it("takes objects and arrays only as a style", async () => {
+    for (const body of ['<Figure src="/blog/og/index.png" alt="a" caption={{a: 1}} />', '<div title={["a", "b"]}>글</div>', "<div tabIndex={-[1]}>글</div>"]) {
+      assert.deepEqual(await rules(body, true), ["error:mdx-expression"], body);
+    }
+    for (const body of ['<div style={{margin: ["1px", 0]}}>글</div>', '<Figure src="/blog/og/index.png" alt={`가`} width={600 * 2} height={630} />', "<details open={true}>글</details>"]) {
+      assert.deepEqual(await rules(body, true), [], body);
+    }
+  });
+
   it("rejects code hidden between comments or in attribute values", async () => {
     for (const body of [
       "{/**/<script>alert(1)</script>/**/}",
@@ -486,6 +509,27 @@ describe("checkContent: what a .md and a .mdx post can't do", () => {
     for (const body of ['<!-- <Figure src="a" /> -->', "`<Figure>`는", "```mdx\n<Callout>\n```", '<figure><img src="/blog/images/a.png" alt="a" width="3" height="2"></figure>']) {
       assert.deepEqual(await rules(body), [], body);
     }
+  });
+
+  it("warns that a word in angle brackets vanishes from a .md post", async () => {
+    const found = await checkContent("std::vector<double> x를 쓴다.\nList<int>와 Map<String, Integer>를 쓴다.\n\n<!-- 메모\n<memo> -->\n<your-name>을 바꾼다.");
+    assert.deepEqual(found.map((f) => [f.severity, f.rule, f.line, /^<\S+>(?=는)/.exec(f.message)?.[0]]), [
+      ["warning", "html-tag", 1, "<double>"],
+      ["warning", "html-tag", 2, "<int>"],
+      ["warning", "html-tag", 6, "<your-name>"],
+    ]);
+    for (const fine of [
+      "`vector<double>`와 \\<your-name>, a < b, <https://example.com>",
+      "```cpp\nstd::vector<double> x;\n```",
+      "<details open>\n<summary>더 보기</summary>\n\n본문<br>\n\n</details>",
+      "<ul>\n<li>하나\n<li>둘\n</ul>",
+      'H<sub>2</sub>O, <kbd title="a > b">Ctrl</kbd>, <SPAN>글</span>',
+      '<svg viewBox="0 0 1 1"><path d="M0 0" /></svg>',
+    ]) {
+      assert.deepEqual(await rules(fine), [], fine);
+    }
+    // In .mdx the same words stop the build.
+    assert.deepEqual(await rules("std::vector<double> x", true), ["error:mdx-syntax"]);
   });
 
   it("warns about indented code in .mdx only", async () => {
