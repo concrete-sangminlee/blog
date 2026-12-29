@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,7 +33,7 @@ function check(
     image = "/og/default.png",
     size = [1200, 630] as [number, number],
     head = fontFace("글둘"),
-    files: extra = {} as Record<string, Buffer>,
+    files: extra = {} as Record<string, Buffer | string>,
   } = {},
 ) {
   const dist = mkdtempSync(path.join(temp, "site-"));
@@ -159,5 +160,18 @@ describe("check-dist: heading font", () => {
     reports(/heading\.woff2: 제목 글꼴이 121KB로 한도 120KB를 넘습니다/, "", {
       files: { "fonts/heading.woff2": Buffer.alloc(120 * 1024 + 1) },
     });
+  });
+});
+
+describe("check-dist: page weight", () => {
+  // Hex digits compress to about half their length.
+  const heavy = `// ${randomBytes(30 * 1024).toString("hex")}`;
+  const entry = '<script type="module" src="/blog/_astro/page.js"></script>';
+
+  it("counts what a page's script imports, but not what it loads later", () => {
+    passes(entry, { files: { "_astro/page.js": 'import("./late.js");', "_astro/late.js": heavy } });
+    for (const code of ['import{a}from"./shared.js";', "import a from `./shared.js`", 'import"./middle.js";']) {
+      reports(/entry JS is 3\d\.\d KB gzipped/, entry, { files: { "_astro/page.js": code, "_astro/middle.js": 'export*from"./shared.js";', "_astro/shared.js": heavy } });
+    }
   });
 });

@@ -72,12 +72,16 @@ describe("checkSiteLinks", () => {
 });
 
 describe("PAGE_IDS", () => {
-  it("lists every id the layouts and components around a post write", () => {
+  it("lists every id the layouts, components and scripts around a post write", () => {
     const root = new URL("../../src/", import.meta.url);
-    for (const dir of ["components/", "layouts/"]) {
-      for (const name of readdirSync(new URL(dir, root)).filter((file) => file.endsWith(".astro"))) {
+    for (const [dir, extension, id] of [
+      ["components/", ".astro", /\sid="([^"]+)"/g],
+      ["layouts/", ".astro", /\sid="([^"]+)"/g],
+      ["scripts/", ".ts", /\.id = "([^"]+)"/g],
+    ] as const) {
+      for (const name of readdirSync(new URL(dir, root)).filter((file) => file.endsWith(extension))) {
         const source = readFileSync(new URL(dir + name, root), "utf8");
-        for (const [, id = ""] of source.matchAll(/\sid="([^"]+)"/g)) assert.ok(PAGE_IDS.has(id), `${dir}${name}: ${id}`);
+        for (const [, found = ""] of source.matchAll(id)) assert.ok(PAGE_IDS.has(found), `${dir}${name}: ${found}`);
       }
     }
   });

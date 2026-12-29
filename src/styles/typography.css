@@ -265,8 +265,51 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* "9.95e-1" broke after its hyphen. Markdown's `---:` comes out as a style. */
+.prose td:is([style*="text-align:right"], [align="right"]) {
+  white-space: nowrap;
+}
+
 .prose tr:hover td {
   background: var(--bg-surface);
+}
+
+/* A numbered table: "표 2. …" above it is its caption (rehype-prose). */
+.prose .table-figure .table-scroll {
+  margin: 0;
+}
+
+.prose .table-figure figcaption {
+  margin: 0 0 0.5rem;
+  break-after: avoid;
+}
+
+@media (width < 40rem) {
+  .prose table {
+    font-size: 0.875rem;
+  }
+
+  .prose :is(th, td) {
+    padding: 0.55rem 0.6rem;
+  }
+
+  /* Flush with the text on both sides. */
+  .prose :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .prose :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  /* What each row is about stays in sight while the numbers scroll under
+     it; --backdrop is the colour the table sits on. */
+  .prose .wide :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--backdrop, var(--bg));
+  }
 }
 
 /* Links in prose. Colour alone doesn't distinguish a link inside running
@@ -302,12 +345,14 @@
   font-size: 0.8em;
 }
 
+/* The word joiners keep the number on the line of the word before it, and a
+   particle after it ("각주[1]는") on the line of the number. */
 .prose [data-footnote-ref]::before {
-  content: "[";
+  content: "\2060[";
 }
 
 .prose [data-footnote-ref]::after {
-  content: "]";
+  content: "]\2060";
 }
 
 .prose .footnotes {
@@ -351,13 +396,25 @@
   margin: 0;
 }
 
+/* One look for figure and table captions: the number stands out, one line
+   sits centred under a figure, several lines read from the left. */
 .prose figcaption {
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
+  width: fit-content;
+  margin: 0.75rem auto 0;
+  font-size: 0.875rem;
   line-height: 1.6;
-  text-align: center;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-wrap: pretty;
+}
+
+.caption-number {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Text between <Figure>'s tags goes on after the number in its caption. */
+.prose figcaption > p:first-of-type {
+  display: inline;
 }
 
 /* Inline semantics */
@@ -420,6 +477,7 @@
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   background: var(--bg-surface);
+  --backdrop: var(--bg-surface);
 }
 
 .prose details > summary {
@@ -436,45 +494,180 @@
   margin-bottom: 0;
 }
 
-/* Display math gets breathing room and scrolls instead of overflowing. */
+/* Display math. rehype-prose puts the formula in .eq-body and leaves its
+   number outside, so on a narrow screen the formula wraps at its relations
+   (or scrolls, if one piece alone is too wide) and the number stays in
+   sight. formulas.ts shrinks one that is only a little too wide (--fit). */
 .prose .katex-display {
   margin: 1.75rem 0;
+}
+
+.prose .katex-display > .katex {
+  white-space: normal;
+}
+
+.prose .katex-display > .katex > .katex-html {
+  display: flex;
+  align-items: center;
+}
+
+/* Equal space on both sides (the number is on the right one) centres the
+   formula in the column. */
+.prose .katex-display > .katex > .katex-html::before,
+.prose .katex-display > .katex > .katex-html:not(:has(> .katex-tag))::after {
+  content: "";
+  flex: 1 1 0;
+}
+
+.prose .eq-body {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* KaTeX's -2px margins stick out at the end of a matrix. */
+  padding: 0.25rem 2px 0.25rem 0;
+  overflow: auto hidden;
+  font-size: calc(1em * var(--fit, 1));
+  text-align: left;
   scrollbar-width: thin;
   scrollbar-color: var(--border-hover) transparent;
 }
 
-/* KaTeX pins \tag{} numbers with position:absolute, so in a formula wider
-   than the column the number is drawn on top of the terms. Lay a tagged
-   formula out as a row instead: the number follows the formula and both
-   scroll together, while short formulas stay centred. */
-.prose .katex-display > .katex > .katex-html:has(> .katex-tag) {
-  display: flex;
-  align-items: center;
-  width: max-content;
-  min-width: 100%;
+/* The numbers of an align block are as far apart as its rows. */
+.prose .katex-tag > .vlist-t {
+  font-size: calc(1em * var(--fit, 1));
 }
 
-.prose .katex-display > .katex > .katex-html:has(> .katex-tag)::before {
-  content: "";
-  flex: 1;
+/* Statements that \qquad sets apart: each starts a line of its own where
+   they don't all fit on one. */
+.prose .eq-body:has(> .eq-part) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 2em;
+}
+
+.prose .eq-part {
+  min-width: 0;
+}
+
+/* Space between the lines of a wrapped formula. */
+.prose .eq-body .katex-base {
+  margin-block: 0.25rem;
+}
+
+/* A "\\" outside any environment; KaTeX styles it as a child of .katex-html. */
+.prose :is(.eq-body, .eq-part, .glue, .loose) > .katex-newline {
+  display: block;
 }
 
 .prose .katex-display > .katex > .katex-html > .katex-tag {
   position: static;
-  flex: 1;
-  padding-left: 1.5em;
+  flex: 1 0 0;
+  min-width: max-content;
   text-align: right;
 }
 
+.prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
+  margin-left: 1.25em;
+}
+
 /* A column of numbers (rows of an align block) sticks out by KaTeX's
-   -2px margin, which made formulas that fit scrollable by 2px. */
+   -2px margin. */
 .prose .katex-display > .katex > .katex-html > .katex-tag > .vlist-t2 {
   margin-right: 0;
 }
 
-
-.prose .katex {
+:is(.prose, .image-zoom) .katex {
   font-size: 1.08em;
+}
+
+@media (width < 40rem) {
+  .prose .katex-display > .katex {
+    font-size: 1em;
+  }
+
+  .prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
+    margin-left: 0.75em;
+  }
+}
+
+/* A particle stays with what it follows, so no line starts with a lone
+   "에서" or "으로": keep-all holds the letters of a word together but allows
+   a break after ")", "%" or a formula. rehype-prose puts those in .glue;
+   after a link, bold text or code a word joiner does it, which has no width
+   and is never copied. :where() keeps it below the printed link addresses
+   (global.css). */
+.glue {
+  white-space: nowrap;
+}
+
+.glue .loose,
+.glue.whole {
+  white-space: normal;
+}
+
+/* An inline-block wraps only when it is wider than the column. */
+.glue.whole {
+  display: inline-block;
+}
+
+/* Not after what ends in a formula or picture (.glue does it for formulas):
+   right after a box the browser draws the next letter as part of the joiner,
+   in the link's colour. */
+.prose :where(:is(a, strong, em, :not(pre) > code):not(.heading-anchor, [data-footnote-ref], .glue > *, :has(> img)))::after {
+  content: "\2060";
+  content: "\2060" / "";
+}
+
+.prose a:is([href^="#eq-"], [href^="#fig-"], [href^="#tbl-"]) {
+  white-space: nowrap;
+}
+
+/* What scrolls sideways fades at the edge where it goes on. Without
+   overflow the timeline is inactive and nothing is masked. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade {
+  0% { --fade-start: 0px; --fade-end: 2.5rem; }
+  12% { --fade-start: 2.5rem; }
+  88% { --fade-end: 2.5rem; }
+  100% { --fade-start: 2.5rem; --fade-end: 0px; }
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .prose :is(.eq-body, .table-scroll) {
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+    /* Longhands: the minifier folds a timeline into the shorthand, which
+       browsers reject. */
+    animation-name: scroll-fade;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(self inline);
+    /* Nothing moves by itself here; the reduced-motion rule's near-zero
+       duration would freeze it. */
+    animation-duration: auto !important;
+  }
+
+  /* The first column stays (see .wide above), so only the far edge fades. */
+  @media (width < 40rem) {
+    .prose .table-scroll.wide {
+      mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-end)), transparent);
+    }
+  }
+
+  /* A mask hides the focus ring as well. */
+  .prose :is(.eq-body, .table-scroll):focus-visible {
+    mask-image: none;
+  }
 }
 
 /* Expressive Code frames sit on the same vertical rhythm as prose. */
@@ -526,42 +719,86 @@
   outline-offset: 3px;
 }
 
+/* The whole figure, as large as the window allows and no larger than the
+   file: a plot exported at 300 dpi is several windows wide. --w and --h are
+   the file's size (PostLayout). 7rem is for the caption and the link. */
 .image-zoom {
-  max-width: 96vw;
-  max-height: 94vh;
-  margin: auto;
+  --room-w: calc(100vw - 1.5rem);
+  --room-h: calc(100dvh - 7rem);
+  --shown: min(var(--w) * 1px, var(--room-w), var(--room-h) * var(--w) / var(--h));
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   color: var(--text-secondary);
   background: var(--bg);
-  border: 1px solid var(--border-hover);
-  border-radius: 0.75rem;
+  border: 0;
   cursor: zoom-out;
 }
 
-.image-zoom::backdrop {
-  background: rgba(0, 0, 0, 0.85);
+.image-zoom[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 
 .image-zoom img {
-  display: block;
+  flex: none;
+  width: var(--shown);
+  height: auto;
   max-width: none;
+  aspect-ratio: var(--w) / var(--h);
   background: #f4f2ee;
 }
 
-.image-zoom-caption {
-  margin: 0;
-  padding: 0.6rem 1rem;
-  font-size: 0.85rem;
+/* A wide figure on a phone held upright lies on its side, as in a printed
+   journal: turning the phone shows it about twice as large. */
+@media (orientation: portrait) and (width < 40rem) {
+  .image-zoom.wide {
+    --shown: min(var(--w) * 1px, var(--room-h), var(--room-w) * var(--w) / var(--h));
+  }
+
+  .image-zoom.wide img {
+    /* The layout still sees the box as it was before turning. */
+    margin-block: calc((var(--shown) - var(--shown) * var(--h) / var(--w)) / 2);
+    rotate: 90deg;
+  }
 }
 
+.image-zoom-caption {
+  flex: none;
+  max-width: 46rem;
+  /* Three lines; a longer one scrolls. */
+  max-height: 4.6rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.75rem 1.5rem 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.image-zoom-caption p:first-of-type {
+  display: inline;
+}
+
+.image-zoom-file {
+  flex: none;
+  padding: 0.4rem 1.5rem;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+
+.image-zoom-file[hidden],
 .image-zoom-caption:empty {
   display: none;
 }
 
 .image-zoom-close {
-  /* Fixed to the window, so it stays reachable however far a wide figure
-     is scrolled (phones have no Escape key). */
   position: fixed;
   top: max(0.75rem, env(safe-area-inset-top));
   right: max(0.75rem, env(safe-area-inset-right));
@@ -575,6 +812,15 @@
   border: 1px solid var(--border-hover);
   border-radius: 999px;
   cursor: pointer;
+}
+
+/* On a turned plot the right corner holds the axis labels; the left one,
+   where the axes meet, is empty. */
+@media (orientation: portrait) and (width < 40rem) {
+  .image-zoom.wide .image-zoom-close {
+    right: auto;
+    left: max(0.75rem, env(safe-area-inset-left));
+  }
 }
 
 /* Back to top (PostLayout) */
@@ -607,7 +853,8 @@
   outline: none;
 }
 
-/* Footnote preview (PostLayout): the note beside its number. */
+/* What a footnote number or "식 (11)" points to (references.ts): beside the
+   link with a mouse. */
 .fn-preview {
   position: absolute;
   z-index: 95;
@@ -623,9 +870,15 @@
   line-height: 1.65;
   color: var(--text-secondary);
   background: var(--bg-surface-hover);
+  --backdrop: var(--bg-surface-hover);
   border: 1px solid var(--border-hover);
   border-radius: 0.5rem;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.fn-preview.ref-card {
+  max-width: min(44rem, calc(100% - 1rem));
+  color: var(--text-primary);
 }
 
 .fn-preview[hidden] {
@@ -647,9 +900,101 @@ body:has(.fn-preview:active) > :not(.fn-preview) {
   margin-bottom: 0;
 }
 
+/* On touch, at the bottom of the screen. */
+.ref-sheet {
+  position: fixed;
+  /* Not 0: on a screen of 2.6 pixels to the px, a line of the page showed below it. */
+  inset: auto 0 -1px;
+  width: 100%;
+  max-width: 48rem;
+  max-height: 60dvh;
+  margin: 0 auto;
+  padding: 0 1.5rem calc(1rem + env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+  --backdrop: var(--bg-surface-hover);
+  border: 0;
+  border-top: 1px solid var(--border-hover);
+  border-radius: 0.875rem 0.875rem 0 0;
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.ref-sheet:focus {
+  outline: none;
+}
+
+.ref-sheet:popover-open {
+  animation: sheet-in 0.18s ease-out;
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(1.5rem); opacity: 0; }
+}
+
+.ref-sheet-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 3rem;
+  font-size: 0.8125rem;
+  background: var(--bg-surface-hover);
+}
+
+.ref-sheet-bar strong {
+  flex: 1;
+  color: var(--text-primary);
+}
+
+.ref-sheet-bar a {
+  flex: none;
+  padding: 0.6rem 0;
+}
+
+.ref-sheet-bar button {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  /* Lines the × up with the text's right edge. */
+  margin-right: -1rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ref-sheet > :last-child {
+  margin-bottom: 0;
+}
+
+.ref-sheet > .ref-sheet-bar + * {
+  margin-top: 0.25rem;
+}
+
+/* A figure or table is a reminder here, not the place to study it. */
+:is(.fn-preview, .ref-sheet) :is(th, td) {
+  padding-block: 0.4rem;
+  line-height: 1.5;
+}
+
+.fn-preview img,
+.ref-sheet img {
+  display: block;
+  width: auto;
+  max-height: calc(50vh - 9rem);
+  margin: 0 auto;
+}
+
 @media print {
   .to-top,
   .post-cite,
+  .ref-sheet,
   .fn-preview {
     display: none !important;
   }

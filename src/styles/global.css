@@ -187,7 +187,10 @@ body::after {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not 0.01ms: every element would then have a transition, and a script
+       that measures right after a style change would read the old value. */
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
     /* A delay would still hold staggered cards invisible. */
     animation-delay: 0s !important;
     scroll-behavior: auto !important;
@@ -337,13 +340,6 @@ a:hover {
   }
 }
 
-/* ── KaTeX ── */
-.katex-display {
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.5rem 0;
-}
-
 /* ── Forced colours (Windows high contrast) ──
    Backgrounds and box-shadows are dropped there, so anything shown only
    by colour needs a border or underline instead. */
@@ -396,9 +392,10 @@ a:hover {
   /* Paper can't scroll: wrap long code lines and let wide tables and
      formulas show in full instead of being cut at the column edge. */
   .prose .table-scroll,
-  .prose .katex-display,
+  .prose .eq-body,
   .expressive-code pre {
     overflow: visible !important;
+    mask-image: none !important;
   }
 
   .expressive-code pre > code,

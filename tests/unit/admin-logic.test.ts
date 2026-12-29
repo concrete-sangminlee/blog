@@ -17,7 +17,7 @@ import {
 import { brokenIncoming, describeIncoming, linkTargets, mentions, type Inspect, type ListedPost } from "../../src/admin/crosslinks.ts";
 import { afterFailedPoll, MAX_FAILED_POLLS } from "../../src/admin/deploy-watch.ts";
 import { bodyLine } from "../../src/admin/lines.ts";
-import { displayMath, mathExtensions, previewSource, strikethrough } from "../../src/admin/preview.ts";
+import { displayMath, mathExtensions, numberedTables, previewSource, strikethrough } from "../../src/admin/preview.ts";
 import { RANGES } from "./ranges.ts";
 import { inspectContent } from "../../src/lib/content-check.ts";
 import { serializePost } from "../../src/lib/frontmatter.ts";
@@ -329,6 +329,17 @@ describe("afterFailedPoll", () => {
     assert.equal(afterFailedPoll(401, "토큰이 만료되었거나 올바르지 않습니다.", 1, false), "stop");
     assert.equal(afterFailedPoll(502, "Bad gateway", MAX_FAILED_POLLS, false), "stop", "out of reach for too long");
     assert.equal(afterFailedPoll(502, "Bad gateway", 1, true), "stop");
+  });
+});
+
+describe("numberedTables", () => {
+  it("shows a table's caption and gives the table the site's id", () => {
+    const table = "| a |\n| --- |\n| 1 |";
+    const html = (source: string) => numberedTables(new Marked({ gfm: true }).parse(source, { async: false }));
+    for (const caption of ["**표 2.** 물성\n\n", "표 2. 물성\n"]) {
+      assert.match(html(`앞\n\n${caption}${table}\n\n뒤`), /<p>앞<\/p>\n<figure id="tbl-2" class="table"><figcaption>.*물성<\/figcaption><table>[\s\S]*<\/table><\/figure>\s*<p>뒤<\/p>/);
+    }
+    assert.doesNotMatch(html(`표 2에서 보듯\n\n${table}`), /<figure/);
   });
 });
 

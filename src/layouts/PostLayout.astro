@@ -143,7 +143,8 @@ const readingMinutes = getReadingMinutes(body);
     </div>
   </article>
 
-  {/* Shown once the reader is two screens into the post (script below). */}
+  {/* Shown two screens into the post; on small screens only while the
+      reader scrolls up (script below). */}
   <button type="button" id="to-top" class="to-top" aria-label="맨 위로" hidden>
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 19V5M5 12l7-7 7 7" />
@@ -156,7 +157,8 @@ const readingMinutes = getReadingMinutes(body);
       <button class="image-zoom-close" aria-label="닫기">×</button>
     </form>
     <img alt="" />
-    <p class="image-zoom-caption"></p>
+    <div class="image-zoom-caption"></div>
+    <a class="image-zoom-file" data-astro-reload>원본 크기로 열기</a>
   </dialog>
 </BaseLayout>
 
@@ -247,6 +249,10 @@ const readingMinutes = getReadingMinutes(body);
 </style>
 
 <script>
+  import { copyOf } from "@/scripts/copy";
+  import "@/scripts/formulas";
+  import "@/scripts/references";
+
   // Clicking a section's "#" permalink still jumps to it, and also copies
   // the full URL so it can be pasted straight into a message or a paper.
   // Registered once: module scripts survive ClientRouter navigations.
@@ -267,57 +273,49 @@ const readingMinutes = getReadingMinutes(body);
     el.dataset["timer"] = String(window.setTimeout(() => el?.classList.remove("show"), 1800));
   }
 
-  // A display formula wider than the column scrolls sideways; keyboard
-  // users can only scroll what they can focus, so such formulas become
-  // named, focusable regions (like the table wrappers). Formulas that fit
-  // stay out of the tab order. Measured after fonts load and on resize.
-  function markScrollableMath() {
-    document.querySelectorAll<HTMLElement>(".prose .katex-display").forEach((el, i) => {
-      if (el.scrollWidth > el.clientWidth + 1) {
-        el.tabIndex = 0;
-        el.setAttribute("role", "region");
-        el.setAttribute("aria-label", `수식 ${i + 1} (가로로 스크롤 가능)`);
-      } else {
-        el.removeAttribute("tabindex");
-        el.removeAttribute("role");
-        el.removeAttribute("aria-label");
-      }
-    });
+  // Figures that the column shrinks (a wide diagram, a plot) open as large
+  // as the window allows on click; Escape, the × button or a click anywhere
+  // closes them. Images that already show at their own size aren't zoomable.
+  function fileSize(img: HTMLImageElement): { w: number; h: number } {
+    const [w, h] = [Number(img.getAttribute("width")), Number(img.getAttribute("height"))];
+    // An SVG with only a viewBox counts as 300×150; the build has read its
+    // real proportions into the attributes.
+    if (/\.svg(?:[?#]|$)|^data:image\/svg/i.test(img.src) && h && w > img.naturalWidth) return { w, h };
+    return { w: img.naturalWidth, h: img.naturalHeight };
   }
-  let resizeTimer = 0;
-  document.addEventListener("astro:page-load", () => {
-    markScrollableMath();
-    void document.fonts.ready.then(markScrollableMath);
-  });
-  window.addEventListener(
-    "resize",
-    () => {
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(markScrollableMath, 200);
-    },
-    { passive: true },
-  );
-
-  // Figures that the column shrinks (a wide diagram, a plot) open at full
-  // size on click; Escape, the × button or a click anywhere closes them.
-  // Images that already show at their own size aren't zoomable.
   function zoomable(img: HTMLImageElement): boolean {
-    return !img.closest("a") && img.complete && img.naturalWidth > img.clientWidth * 1.15;
+    return !img.closest("a") && img.complete && fileSize(img).w > img.clientWidth * 1.15;
   }
   function openZoom(img: HTMLImageElement) {
     const dialog = document.getElementById("image-zoom") as HTMLDialogElement | null;
-    if (!dialog) return;
-    const big = dialog.querySelector("img");
-    const caption = dialog.querySelector(".image-zoom-caption");
-    if (!big || !caption) return;
+    const big = dialog?.querySelector("img");
+    const caption = dialog?.querySelector(".image-zoom-caption");
+    if (!dialog || !big || !caption) return;
+    const { w, h } = fileSize(img);
     big.src = img.currentSrc || img.src;
     big.alt = img.alt;
-    caption.textContent = img.closest("figure")?.querySelector("figcaption")?.textContent?.trim() || img.alt;
+    dialog.style.setProperty("--w", String(w));
+    dialog.style.setProperty("--h", String(h));
+    dialog.classList.toggle("wide", w > h * 1.2);
+    const text = img.closest("figure")?.querySelector("figcaption");
+    caption.replaceChildren(...(text?.textContent?.trim() ? copyOf(text).childNodes : [img.alt]));
     dialog.showModal();
+    offerFile();
   }
+  /** Only worth a link when the file has clearly more to show than the window. */
+  function offerFile() {
+    const dialog = document.querySelector<HTMLDialogElement>("#image-zoom[open]");
+    const big = dialog?.querySelector("img");
+    const link = dialog?.querySelector<HTMLAnchorElement>(".image-zoom-file");
+    if (!dialog || !big || !link) return;
+    link.href = big.src;
+    link.hidden = Number(dialog.style.getPropertyValue("--w")) < big.clientWidth * 1.25;
+  }
+  window.addEventListener("resize", offerFile, { passive: true });
   document.addEventListener("click", (event) => {
     const target = event.target as Element | null;
-    // Any click inside the open zoom (image, caption, backdrop) closes it.
+    if (target?.closest(".image-zoom-file")) return;
+    // Any other click inside the open zoom (image, caption, backdrop) closes it.
     const open = target?.closest<HTMLDialogElement>("#image-zoom");
     if (open) {
       open.close();
@@ -358,12 +356,28 @@ const readingMinutes = getReadingMinutes(body);
   });
 
   // Back to the top of a long post; the title gets focus so keyboard and
-  // screen-reader users land where sighted readers do.
+  // screen-reader users land where sighted readers do. Beside a phone's or
+  // tablet's text there is no room for the button, so there it shows only
+  // while the reader scrolls up.
+  const roomForToTop = window.matchMedia("(width >= 64rem)");
   let topFrame = 0;
+  let last = 0;
+  /** Where the reader last changed direction. */
+  let turned = 0;
+  let up = false;
   function updateToTop() {
     topFrame = 0;
     const button = document.getElementById("to-top");
-    if (button) button.hidden = window.scrollY < window.innerHeight * 2;
+    const y = window.scrollY;
+    if (y !== last && y < last !== up) {
+      up = y < last;
+      turned = last;
+    }
+    last = y;
+    if (!button) return;
+    if (y < window.innerHeight * 2) button.hidden = true;
+    else if (roomForToTop.matches) button.hidden = false;
+    else if (Math.abs(y - turned) >= 8 && document.activeElement !== button) button.hidden = !up;
   }
   window.addEventListener(
     "scroll",
@@ -372,7 +386,11 @@ const readingMinutes = getReadingMinutes(body);
     },
     { passive: true },
   );
-  document.addEventListener("astro:page-load", updateToTop);
+  document.addEventListener("astro:page-load", () => {
+    last = turned = window.scrollY;
+    up = false;
+    updateToTop();
+  });
   document.addEventListener("click", (event) => {
     if (!(event.target as Element | null)?.closest("#to-top")) return;
     const title = document.getElementById("post-article-title");
@@ -383,94 +401,6 @@ const readingMinutes = getReadingMinutes(body);
       title.addEventListener("blur", () => title.removeAttribute("tabindex"), { once: true });
     }
   });
-
-  // Footnote preview: with a mouse, hovering (or tabbing to) a footnote
-  // number shows the note beside it, so reading doesn't jump to the end
-  // and back. Touch screens keep the plain jump. The preview stays open
-  // while the pointer is over it, so links inside it can be clicked.
-  const canHover = window.matchMedia("(hover: hover) and (pointer: fine)");
-  let previewTimer = 0;
-  function footnotePreview(): HTMLElement {
-    let box = document.getElementById("fn-preview");
-    if (!box) {
-      box = document.createElement("div");
-      box.id = "fn-preview";
-      box.className = "fn-preview prose";
-      box.setAttribute("role", "tooltip");
-      box.hidden = true;
-      box.addEventListener("mouseenter", () => window.clearTimeout(previewTimer));
-      box.addEventListener("mouseleave", () => {
-        // A drag that selects the note's text often runs past the box's
-        // edge (typography.css keeps the selection inside). The box then
-        // stays, with the selection, until the next press outside it.
-        if (document.querySelector("#fn-preview:active")) document.addEventListener("mousedown", pressAfterDrag, { once: true });
-        else hideFootnote();
-      });
-      document.body.append(box);
-    }
-    return box;
-  }
-  function showFootnote(ref: HTMLAnchorElement) {
-    if (!canHover.matches) return;
-    // Not decoded: a Korean label ([^출처]) is percent-encoded in the id too.
-    const note = document.getElementById((ref.getAttribute("href") ?? "").slice(1));
-    if (!note) return;
-    window.clearTimeout(previewTimer);
-    const box = footnotePreview();
-    const copy = note.cloneNode(true) as HTMLElement;
-    copy.querySelectorAll("[data-footnote-backref]").forEach((a) => a.remove());
-    copy.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
-    box.replaceChildren(...Array.from(copy.childNodes));
-    box.hidden = false;
-    ref.setAttribute("aria-describedby", "fn-preview");
-    // Below the number, kept inside the viewport; above it near the bottom.
-    const r = ref.getBoundingClientRect();
-    const width = box.offsetWidth;
-    const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), document.documentElement.clientWidth - width - 8);
-    const below = r.bottom + 8 + box.offsetHeight < window.innerHeight;
-    box.style.left = `${left + window.scrollX}px`;
-    box.style.top = `${(below ? r.bottom + 8 : r.top - 8 - box.offsetHeight) + window.scrollY}px`;
-  }
-  function hideFootnote() {
-    window.clearTimeout(previewTimer);
-    previewTimer = window.setTimeout(() => {
-      const box = document.getElementById("fn-preview");
-      if (box) box.hidden = true;
-      document.querySelectorAll('[aria-describedby="fn-preview"]').forEach((a) => a.setAttribute("aria-describedby", "footnote-label"));
-    }, 150);
-  }
-  function pressAfterDrag(event: MouseEvent) {
-    if (!(event.target as Element | null)?.closest?.("#fn-preview")) hideFootnote();
-  }
-  // Numbers in the text only: showing a note for one inside the box would
-  // replace the box's contents under the pointer.
-  const footnoteRef = (event: Event) =>
-    (event.target as Element | null)?.closest?.<HTMLAnchorElement>(".prose:not(#fn-preview) a[data-footnote-ref]") ?? null;
-  document.addEventListener("mouseover", (event) => {
-    const ref = footnoteRef(event);
-    if (ref) showFootnote(ref);
-  });
-  document.addEventListener("mouseout", (event) => {
-    if (footnoteRef(event)) hideFootnote();
-  });
-  document.addEventListener("focusin", (event) => {
-    const ref = footnoteRef(event);
-    // Following a note's back link with the mouse focuses the number too.
-    if (ref?.matches(":focus-visible")) showFootnote(ref);
-  });
-  document.addEventListener("focusout", (event) => {
-    // Pressing the mouse in the box takes focus from the number; keep the box
-    // for the click or selection. Its mouseleave hides it later.
-    if (footnoteRef(event) && !document.querySelector("#fn-preview:active")) hideFootnote();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") document.getElementById("fn-preview")?.setAttribute("hidden", "");
-  });
-  // A click follows the link as before; the preview would only cover the note.
-  document.addEventListener("click", (event) => {
-    if ((event.target as Element | null)?.closest(".prose a[data-footnote-ref]")) document.getElementById("fn-preview")?.setAttribute("hidden", "");
-  });
-  document.addEventListener("astro:before-swap", () => document.getElementById("fn-preview")?.remove());
 
   // "이 글 인용하기": copy the reference or the BibTeX entry.
   document.addEventListener("click", (event) => {
