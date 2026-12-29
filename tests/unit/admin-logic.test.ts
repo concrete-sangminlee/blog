@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { Marked } from "marked";
+import markedCjkFriendly from "marked-cjk-friendly";
 import {
   autosaveKey,
   mergeAutosave,
@@ -16,7 +17,8 @@ import {
 import { brokenIncoming, describeIncoming, linkTargets, mentions, type Inspect, type ListedPost } from "../../src/admin/crosslinks.ts";
 import { afterFailedPoll, MAX_FAILED_POLLS } from "../../src/admin/deploy-watch.ts";
 import { bodyLine } from "../../src/admin/lines.ts";
-import { displayMath, mathExtensions, previewSource } from "../../src/admin/preview.ts";
+import { displayMath, mathExtensions, previewSource, strikethrough } from "../../src/admin/preview.ts";
+import { RANGES } from "./ranges.ts";
 import { inspectContent } from "../../src/lib/content-check.ts";
 import { serializePost } from "../../src/lib/frontmatter.ts";
 import { checkSiteLinks } from "../../src/lib/links.ts";
@@ -345,5 +347,20 @@ describe("mathExtensions", () => {
     assert.equal(html("$$a\n+ b$$\n\n글"), '<div class="math-display">[D:+ b$$\n\n글]</div>');
     assert.equal(html("커피는 $5, 차는 $6"), "<p>커피는 [I:5, 차는]6</p>");
     assert.equal(html("커피는 \\$5, 차는 \\$6"), "<p>커피는 $5, 차는 $6</p>");
+  });
+});
+
+describe("strikethrough in the preview", () => {
+  const marked = new Marked({ gfm: true }, markedCjkFriendly());
+  marked.use({ tokenizer: strikethrough });
+  const html = (body: string) => marked.parse(body, { async: false }).trim();
+
+  it("keeps the ~ of a range and needs ~~, as the build does", () => {
+    for (const body of RANGES) {
+      assert.doesNotMatch(html(body), /<del>/, body);
+      assert.equal(html(body).split("~").length, body.split("~").length, body);
+    }
+    assert.equal(html("~~취소(strike)~~는"), "<p><del>취소(strike)</del>는</p>");
+    assert.equal(html("24~30, ~~31~35 MPa~~, 40~50"), "<p>24~30, <del>31~35 MPa</del>, 40~50</p>");
   });
 });

@@ -3,13 +3,17 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { createProcessor } from "@mdx-js/mdx";
 import { fromHtml } from "hast-util-from-html";
 import { toHtml } from "hast-util-to-html";
 import katex from "katex";
+import { toHast } from "mdast-util-to-hast";
 import type { Root } from "hast";
 import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
 import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
 import remarkMathFlag from "../../src/lib/markdown/remark-math-flag.ts";
+import { SYNTAX_PLUGINS } from "../../src/lib/markdown/syntax.ts";
+import { RANGES } from "./ranges.ts";
 
 type Transformer = (tree: Root, file: { data: Record<string, unknown> }) => unknown;
 
@@ -17,6 +21,26 @@ async function run(html: string, plugins: [(options?: never) => Transformer, unk
   const tree = fromHtml(html, { fragment: true });
   for (const [plugin, options] of plugins) await plugin(options as never)(tree, { data: {} });
   return toHtml(tree);
+}
+
+for (const format of ["md", "mdx"] as const) {
+  describe(`SYNTAX_PLUGINS (.${format})`, () => {
+    const processor = createProcessor({ format, remarkPlugins: SYNTAX_PLUGINS });
+    const html = (body: string) => toHtml(toHast(processor.parse(body)));
+
+    it("keeps the ~ of a range, wherever it is written", () => {
+      for (const body of RANGES) {
+        assert.doesNotMatch(html(body), /<del>/, body);
+        assert.equal(html(body).split("~").length, body.split("~").length, body);
+      }
+    });
+
+    it("strikes through what stands between ~~", () => {
+      assert.equal(html("~~취소~~"), "<p><del>취소</del></p>");
+      assert.equal(html("~~취소(strike)~~는"), "<p><del>취소(strike)</del>는</p>");
+      assert.equal(html("24~30, ~~31~35 MPa~~, 40~50"), "<p>24~30, <del>31~35 MPa</del>, 40~50</p>");
+    });
+  });
 }
 
 describe("rehypeImageSize", () => {
@@ -50,6 +74,35 @@ describe("remarkMathFlag", () => {
 });
 
 describe("localImageSize", () => {
+  it("reads an SVG's size however long its <svg> tag or what stands before it", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "blog-svg-"));
+    const cwd = process.cwd();
+    // draw.io, "Include a copy of my diagram": 2.7 KB inside the tag itself.
+    const diagram = `content="&lt;mxfile&gt;&lt;mxGraphModel width=&quot;1&quot; ${"dVpbc5s4".repeat(340)}&lt;/mxfile&gt;"`;
+    const files = {
+      "drawio.svg": `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" ${diagram} width="421px" height="181px" viewBox="-0.5 -0.5 421 181"><defs/></svg>`,
+      "single-quotes.svg": `<svg content='<mxfile width="9" height="9">' ${diagram} width='421px' height='181px'></svg>`,
+      "header.svg": `<?xml version="1.0"?>\n<!-- ${"머리말 ".repeat(400)} -->\n<svg viewBox="0 0 30 20" width="100%"><path d="M0 0"/></svg>`,
+      "spaced.svg": `<svg\n  width = "30"\n  height = "20"\n  data-height="9"></svg>`,
+      "sizeless.svg": '<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="5"/></svg>',
+    };
+    try {
+      await mkdir(path.join(dir, "public/images"), { recursive: true });
+      for (const [name, svg] of Object.entries(files)) await writeFile(path.join(dir, "public/images", name), svg);
+      process.chdir(dir);
+      const { localImageSize } = await import("../../src/utils/local-image-size.ts");
+      const size = (name: string) => localImageSize(`/blog/images/${name}`, "/blog/");
+      assert.deepEqual(await size("drawio.svg"), { width: 421, height: 181 });
+      assert.deepEqual(await size("single-quotes.svg"), { width: 421, height: 181 });
+      assert.deepEqual(await size("header.svg"), { width: 30, height: 20 });
+      assert.deepEqual(await size("spaced.svg"), { width: 30, height: 20 });
+      assert.equal(await size("sizeless.svg"), null);
+    } finally {
+      process.chdir(cwd);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reads a PNG's size from public/, and returns null outside it", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "blog-img-"));
     const cwd = process.cwd();

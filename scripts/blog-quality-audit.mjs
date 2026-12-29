@@ -101,9 +101,9 @@ for (const file of files) {
 
 for (const { rel, draft, links } of linking) {
   report(rel, checkSiteLinks(links, { posts: published, hasFile: hasPublicFile, draft }));
-  // The build gives <img> the size it reads from the file; check:dist fails without one.
-  for (const { path: file, line } of links) {
-    if (!/\.(?:png|jpe?g|webp|avif|gif|svg)$/i.test(file) || !hasPublicFile(file)) continue;
+  // The build gives these the size it reads from the file; check:dist fails without one.
+  for (const { path: file, line, measured } of links) {
+    if (!measured || !file.startsWith("images/") || !hasPublicFile(file)) continue;
     if (await localImageSize(encodeURI(BASE + file), BASE)) continue;
     const message = `${BASE}${file}의 크기를 읽을 수 없습니다. 파일이 깨지지 않았는지 확인하고, SVG라면 width와 height나 viewBox를 넣으세요`;
     report(rel, [{ severity: draft ? "warning" : "error", line, rule: "image-file", message }]);

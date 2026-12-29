@@ -140,6 +140,8 @@ describe("fixture build output", () => {
     assert.match(plain, /<strong>중요\(important\)<\/strong>는/);
     assert.match(plain, /<em>기울임\(italic\)<\/em>은/);
     assert.match(plain, /<del>취소\(strike\)<\/del>는/);
+    assert.match(plain, /강도 24~30 MPa, 두께 150~200 mm처럼/, "a range's ~ strikes nothing through (.md)");
+    assert.match(await read("structural-analysis-notes/index.html"), /11~101개에서 1\.5%p, 101~2001개에서/, "nor in .mdx");
     assert.match(plain, /<strong>12\.5%<\/strong>이다/);
     assert.match(plain, /옵션 --force 는/);
     assert.doesNotMatch(plain, /\u2014force/);
