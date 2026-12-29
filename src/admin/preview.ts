@@ -4,7 +4,7 @@
  */
 
 import type { TokenizerAndRendererExtension, TokenizerObject } from "marked";
-import { equationId, figureId, plainTag, TEX_TAG } from "../lib/anchors.ts";
+import { equationId, figureId, plainTag, tableId, TEX_TAG } from "../lib/anchors.ts";
 
 /** A display formula with the ids the build gives its `\tag{…}` numbers, so links to them work. */
 export function displayMath(tex: string, html: string): string {
@@ -65,6 +65,14 @@ export function framePageLinks(html: string): string {
   return html.replaceAll('href="#', 'href="about:srcdoc#');
 }
 
+/** The build's numbered tables: a paragraph "표 2. …" right above a table becomes its caption, with an id to link to. */
+export function numberedTables(html: string): string {
+  return html.replace(/<p>((?:(?!<\/?p>)[\s\S])*)<\/p>\s*(<table>[\s\S]*?<\/table>)/g, (match, caption: string, table: string) => {
+    const id = tableId(caption.replace(/<[^>]*>/g, ""));
+    return id ? `<figure id="${id}" class="table"><figcaption>${caption}</figcaption>${table}</figure>` : match;
+  });
+}
+
 /* Preview: rendered in a sandboxed iframe (no scripts, opaque origin). */
 export const PREVIEW_STYLE = `
   body{margin:0;padding:2rem 1.5rem;background:#08080a;color:#e4e0d9;font:17px/1.85 "Pretendard Variable",system-ui,sans-serif;word-break:keep-all}
@@ -77,7 +85,7 @@ export const PREVIEW_STYLE = `
   blockquote{margin:2rem 0;padding:.8rem 1.4rem;border-left:2px solid #e8a849;background:rgba(232,168,73,.07);color:#9b968f}
   table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #1a1a1e;padding:.6rem .8rem}th:not([align]),td:not([align]){text-align:left}
   img{max-width:100%;height:auto;border-radius:.6rem;background:#f4f2ee}iframe,video{display:block;max-width:100%;border:0}hr{border:0;height:1px;background:#1a1a1e;margin:3rem 0}
-  .lede{color:#9b968f}figure{margin:2rem 0}figcaption{text-align:center;font-size:.85rem;color:#85807a}
+  .lede{color:#9b968f}figure{margin:2rem 0}figcaption{text-align:center;font-size:.85rem;color:#85807a}.table figcaption{margin-bottom:.5rem;text-align:left}
   .math-display{overflow-x:auto;margin:1.5rem 0}.math-display:target,figure:target{background:rgba(232,168,73,.15);border-radius:.375rem}
   .callout{margin:2rem 0;padding:1rem 1.25rem;border-left:3px solid #e8a849;border-radius:.5rem;background:rgba(232,168,73,.06)}
   .callout strong{display:block;font-size:.8rem}.callout-note{border-color:#7aa2f7}.callout-tip{border-color:#73c991}.callout-danger{border-color:#f7768e}

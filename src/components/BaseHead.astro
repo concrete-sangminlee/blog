@@ -5,11 +5,9 @@ import katexStylesheet from "katex/dist/katex-swap.min.css?url";
 import { SITE, AUTHOR, VERIFICATION } from "@/data/site.config";
 import { toSiteIso } from "@/lib/dates";
 import { href } from "@/utils/paths";
-import {
-  getDefaultSocialImage,
-  SOCIAL_IMAGE_HEIGHT,
-  SOCIAL_IMAGE_WIDTH,
-} from "@/utils/social-image";
+import { headingFont } from "@/utils/heading-font";
+import { SOCIAL_IMAGE_HEIGHT, SOCIAL_IMAGE_WIDTH } from "@/lib/social-card";
+import { getDefaultSocialImage } from "@/utils/social-image";
 
 export interface Props {
   title: string;
@@ -45,6 +43,7 @@ const {
   schema = [],
 } = Astro.props;
 
+const heading = await headingFont();
 const site = Astro.site ?? new URL(import.meta.env.SITE);
 const canonicalURL = new URL(Astro.url.pathname, site);
 const homeURL = new URL(href("/"), site).toString();
@@ -200,6 +199,12 @@ const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": grap
 <!-- Pretendard font files come from jsDelivr (their @font-face rules are
      bundled in our CSS); open the connection early. -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+
+<!-- Hangul for headings: one small file with only the syllables the site's
+     headings use (src/utils/heading-font.ts). The client router leaves both
+     in place while they are the same on the next page. -->
+<link rel="preload" as="font" type="font/woff2" href={heading.url} crossorigin />
+<style is:inline set:html={heading.css}></style>
 
 <!-- KaTeX styles, self-hosted from the same katex version that rendered
      the HTML at build time; only pages with math request them. -->

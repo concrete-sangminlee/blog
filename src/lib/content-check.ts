@@ -6,7 +6,7 @@ import { toHast } from "mdast-util-to-hast";
 import { SKIP, visit } from "unist-util-visit";
 import { VFile } from "vfile";
 import { SITE } from "../data/site.config.ts";
-import { equationId, figureId, plainTag, TEX_TAG } from "./anchors.ts";
+import { equationId, figureId, plainTag, tableId, TEX_TAG } from "./anchors.ts";
 import { decoded, hasFragment, PAGE_IDS, resolveSiteUrl, type SiteLink } from "./links.ts";
 import { SYNTAX_PLUGINS } from "./markdown/syntax.ts";
 import { INLINE_MATH, type Finding } from "./post-rules.ts";
@@ -32,8 +32,9 @@ import { INLINE_MATH, type Finding } from "./post-rules.ts";
  * - Links and images that would break the build or check:dist: outside
  *   the base, relative, without the trailing slash, to a #section the
  *   post doesn't have; <img> without a size.
- * - Ids used twice: equation (`\tag{…}`) and figure ("그림 N") numbers,
- *   and headings that collide with an id of the page itself.
+ * - Ids used twice: equation (`\tag{…}`), figure ("그림 N") and table
+ *   ("표 N.") numbers, and headings that collide with an id of the page
+ *   itself.
  * - Active HTML: <script>, on…= handlers, javascript: URLs, srcdoc,
  *   frames of this site, and elements whose content a browser reads as
  *   text (<style>, <noscript>, …), where markup can hide from this check.
@@ -163,7 +164,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
     }
   });
 
-  visit(tree as never, (node: Node) => {
+  visit(tree as never, (node: Node, index: number | undefined, parent: Node | undefined) => {
     switch (node.type) {
       case "mdxTextExpression":
       case "mdxFlowExpression": {
@@ -200,9 +201,14 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
       case "inlineMath":
         checkTex(node, false, add, anchors);
         break;
-      case "table":
+      case "table": {
         checkTable(node, body, add);
+        // rehype-prose makes this paragraph the table's caption.
+        const above = index ? parent?.children?.[index - 1] : undefined;
+        const number = above?.type === "paragraph" ? tableId(plainText(above)) : null;
+        if (number) anchors.claim(number, node, `표 번호 ${number.slice(4)}`);
         break;
+      }
       case "html": {
         const html = (node.value ?? "").replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, " "));
         const component = /<(Callout|Figure)\b/.exec(html)?.[1];
@@ -282,6 +288,11 @@ function renderedTree(tree: Node, body: string, mdx: boolean): Node {
     node.properties["id"] = slugger.slug(text);
   });
   return mdx ? root : (raw(root as never, { file: new VFile(body) }) as unknown as Node);
+}
+
+/** What a reader sees of a paragraph; a tag in a .md post is a node of its own. */
+function plainText(node: Node): string {
+  return node.type === "html" ? "" : (node.value ?? (node.children ?? []).map(plainText).join(""));
 }
 
 type Add = (severity: Finding["severity"] | "publish", node: Node | number, rule: string, message: string) => void;
@@ -686,6 +697,13 @@ function checkBareUrl(node: Node, add: Add) {
   }
 }
 
+/** What gives a number its address, for a link to one the post doesn't have. */
+const NUMBERED: Record<string, string> = {
+  eq: "\\tag{…}로 번호를 붙인 식이 있어야 합니다",
+  fig: '캡션이 "그림 N"으로 시작하는 <Figure>가 있어야 합니다',
+  tbl: '표 바로 윗줄에 "표 N. 설명" 문단이 있어야 합니다',
+};
+
 /**
  * Ids in the post: each one once, and every in-post `#…` link lands on
  * one of them (check:dist would otherwise fail the deploy).
@@ -721,12 +739,8 @@ class Anchors {
     for (const { id: fragment, node } of this.links) {
       const id = decoded(fragment);
       if (hasFragment(this.ids, fragment) || (id.startsWith("eq-") && this.opaqueTag)) continue;
-      const missing = id.startsWith("eq-")
-        ? "이 글에 그 번호가 없습니다. \\tag{…}로 번호를 붙인 식이 있어야 합니다"
-        : id.startsWith("fig-")
-          ? '이 글에 그 번호가 없습니다. 캡션이 "그림 N"으로 시작하는 <Figure>가 있어야 합니다'
-          : `이 글에 그런 절이 없습니다. ${this.hint(id)}`;
-      this.add("publish", node, "anchor", `#${id}로 가는 링크가 있지만 ${missing}`);
+      const missing = NUMBERED[/^(?:eq|fig|tbl)(?=-)/.exec(id)?.[0] ?? ""];
+      this.add("publish", node, "anchor", `#${id}로 가는 링크가 있지만 ${missing ? `이 글에 그 번호가 없습니다. ${missing}` : `이 글에 그런 절이 없습니다. ${this.hint(id)}`}`);
     }
   }
 

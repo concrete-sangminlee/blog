@@ -3,39 +3,43 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Fonts for the social-card renderer.
+ * Font files the build itself needs: satori draws the social cards with
+ * them, and src/utils/heading-font.ts cuts the site's heading font from
+ * the serif.
  *
- * satori needs TTF/OTF/WOFF files with full Hangul coverage. The only npm
- * package that ships Pretendard's Korean TTFs weighs 72 MB, so instead the
- * two weights we use are downloaded once from jsDelivr's npm mirror, pinned
- * to an exact version AND a SHA-256 digest, then cached on disk. A changed
- * or corrupted file fails the build loudly rather than rendering tofu.
+ * Both need TTFs with full Hangul coverage. The npm packages that ship
+ * them weigh up to 72 MB, so each file is downloaded once from jsDelivr's
+ * npm mirror, pinned to an exact version AND a SHA-256 digest, then cached
+ * on disk. A changed or corrupted file fails the build loudly rather than
+ * rendering tofu. All of them are under the SIL Open Font License.
  *
  * Offline builds: drop the .ttf files into the cache directory (or point
  * OG_FONT_DIR at a folder that has them) and nothing is fetched.
  */
+const CDN = "https://cdn.jsdelivr.net/npm";
 
-const VERSION = "1.3.9";
-const BASE = `https://cdn.jsdelivr.net/npm/pretendard@${VERSION}/dist/public/static/alternative`;
-
-export const OG_FONTS = [
-  {
-    file: "Pretendard-Regular.ttf",
-    weight: 400,
+const FONTS = {
+  sans: {
+    url: `${CDN}/pretendard@1.3.9/dist/public/static/alternative/Pretendard-Regular.ttf`,
     sha256: "6d0af5258997aec7354a6e340fc2325ba321c410ca48b3af858c8c3d6e92a324",
   },
-  {
-    file: "Pretendard-Bold.ttf",
-    weight: 700,
+  sansBold: {
+    url: `${CDN}/pretendard@1.3.9/dist/public/static/alternative/Pretendard-Bold.ttf`,
     sha256: "c16b88c670d23e83fa1170c954cbc4822d3b8dad3c3cde15d798a94b43d97985",
   },
-] as const;
+  /** Noto Serif KR SemiBold: card titles, and the Hangul of the site's headings. */
+  serif: {
+    url: `${CDN}/@expo-google-fonts/noto-serif-kr@0.4.4/600SemiBold/NotoSerifKR_600SemiBold.ttf`,
+    sha256: "c90355bc25788bb5f00d774b9f6f073b18c88964f8932f1357296799f003d77c",
+  },
+  /** Newsreader SemiBold: the site's name on cards, as in the page header. */
+  wordmark: {
+    url: `${CDN}/@expo-google-fonts/newsreader@0.4.1/600SemiBold/Newsreader_600SemiBold.ttf`,
+    sha256: "fa2454510bfab4a50433078653ab6672a73cb933990f7bdc9fd5b9d6cd766bed",
+  },
+} as const;
 
-export type OgFontWeight = (typeof OG_FONTS)[number]["weight"];
-
-const cacheDir = () =>
-  process.env["OG_FONT_DIR"] ??
-  path.join(process.cwd(), "node_modules", ".cache", "og-fonts", `pretendard-${VERSION}`);
+const cacheDir = () => process.env["OG_FONT_DIR"] ?? path.join(process.cwd(), "node_modules", ".cache", "og-fonts");
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
@@ -63,17 +67,18 @@ async function download(url: string, attempts = 3): Promise<Buffer> {
   throw new Error(`Could not download ${url}: ${String(lastError)}`);
 }
 
-async function loadFont(font: (typeof OG_FONTS)[number]): Promise<Buffer> {
+async function fetchFont(font: { url: string; sha256: string }): Promise<Buffer> {
   const dir = cacheDir();
-  const target = path.join(dir, font.file);
+  const file = path.basename(font.url);
+  const target = path.join(dir, file);
   const cached = await readVerified(target, font.sha256);
   if (cached) return cached;
 
-  const data = await download(`${BASE}/${font.file}`);
+  const data = await download(font.url);
   const digest = sha256(data);
   if (digest !== font.sha256) {
     throw new Error(
-      `${font.file}: SHA-256 mismatch (expected ${font.sha256}, got ${digest}). ` +
+      `${file}: SHA-256 mismatch (expected ${font.sha256}, got ${digest}). ` +
         "Refusing to use an unverified font.",
     );
   }
@@ -86,11 +91,10 @@ async function loadFont(font: (typeof OG_FONTS)[number]): Promise<Buffer> {
   return data;
 }
 
-let loaded: Promise<{ weight: OgFontWeight; data: Buffer }[]> | null = null;
+const loaded = new Map<keyof typeof FONTS, Promise<Buffer>>();
 
-export function loadOgFonts(): Promise<{ weight: OgFontWeight; data: Buffer }[]> {
-  loaded ??= Promise.all(
-    OG_FONTS.map(async (font) => ({ weight: font.weight, data: await loadFont(font) })),
-  );
-  return loaded;
+export function loadFont(name: keyof typeof FONTS): Promise<Buffer> {
+  let font = loaded.get(name);
+  if (!font) loaded.set(name, (font = fetchFont(FONTS[name])));
+  return font;
 }

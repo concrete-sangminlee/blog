@@ -6,10 +6,12 @@
  *   npm run build:fixture && node --test tests/e2e/site.test.mjs
  */
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AxeBuilder } from "@axe-core/playwright";
+import sharp from "sharp";
 import { launchBrowser, serveDist } from "./helpers.mjs";
 
 const DIST = path.resolve(process.env.DIST_DIR ?? "dist-fixture");
@@ -43,7 +45,7 @@ describe("fixture build output", () => {
     assert.match(html, /id="footnote-label">각주<\/h2>/, "footnote heading has no permalink");
     assert.doesNotMatch(html, /data-toc-slug="footnote-label"/, "footnotes are not a TOC section");
     assert.match(html, /<div class="callout callout-warning" role="note" aria-label="단위 주의"/);
-    assert.match(html, /<figcaption>그림 1\./);
+    assert.match(html, /<figcaption><span class="caption-number">그림 1\.<\/span> 픽스처에서/);
   });
 
   it("collects heading ids and TOC text before KaTeX renders them", async () => {
@@ -92,7 +94,19 @@ describe("fixture build output", () => {
 
   it("makes the about page the homepage Person's profile and links the homepage", async () => {
     const about = await read("about/index.html");
-    assert.match(about, /<a href="https:\/\/concrete-sangminlee\.github\.io\/" rel="me">/);
+    for (const profile of [
+      "https:\\/\\/concrete-sangminlee\\.github\\.io\\/",
+      "mailto:[^\"]+",
+      "https:\\/\\/scholar\\.google\\.com\\/[^\"]+",
+      "https:\\/\\/orcid\\.org\\/[^\"]+",
+      "https:\\/\\/github\\.com\\/[^\"]+",
+    ]) {
+      const main = about.slice(about.indexOf("<main"), about.indexOf("</main>"));
+      assert.match(main, new RegExp(`<a href="${profile}"[^>]* rel="[^"]*\\bme"`), profile);
+    }
+    // One name for the ear: a real space keeps the two scripts apart.
+    assert.match(about, /<h1[^>]*>이상민 <span lang="en">Sang Min Lee<\/span><\/h1>/);
+    assert.match(about, /<title>소개 \| /);
     const profile = jsonLd(about).find((node) => node["@type"] === "ProfilePage");
     assert.equal(profile.mainEntity["@id"], "https://concrete-sangminlee.github.io/#person");
     assert.match(await read("index.html"), /<title>Sang Min Lee’s Blog · 구조공학과 인공지능의 기록<\/title>/);
@@ -102,6 +116,12 @@ describe("fixture build output", () => {
     const real = path.resolve("dist");
     const empty = await readFile(path.join(real, "posts/index.html"), "utf8");
     assert.match(empty, /<meta name="robots" content="noindex, follow">/);
+    // Nothing to sort yet: the line about the order stays in the metadata.
+    const order = /<p class="page-description">[^<]*최신순으로/;
+    assert.doesNotMatch(empty, order);
+    assert.match(empty, /<meta name="description" content="[^"]*최신순으로/);
+    assert.match(await read("posts/index.html"), order);
+    assert.match(empty, /첫 글을 준비하고 있습니다\./);
     assert.doesNotMatch(await readFile(path.join(real, "sitemap-0.xml"), "utf8"), /\/blog\/posts\//);
     assert.doesNotMatch(await read("posts/index.html"), /noindex/);
     assert.match(await read("sitemap-0.xml"), /\/blog\/posts\/<\/loc>/);
@@ -138,18 +158,30 @@ describe("fixture build output", () => {
     const html = await read("structural-analysis-notes/index.html");
     assert.doesNotMatch(html, /Copy to clipboard|Copied!|Terminal window/);
     assert.match(html, /title="코드 복사" data-copied="복사했습니다"/);
+    // Marked lines are amber like the rest of the site, not the theme's blue.
+    assert.match(html, /--ec-tm-markBg:rgba\(232, 168, 73, 0\.1\);/);
     // ```fortran is Shiki's fortran-free-form: coloured, not plain text.
     const plain = await read("plain-markdown-post/index.html");
     const fortran = plain.slice(plain.indexOf("program"), plain.indexOf("end program"));
     assert.match(fortran, /style="--0:#/);
   });
 
-  it("uses a small WebP of the card as the list thumbnail", async () => {
-    assert.match(await read("posts/index.html"), /src="\/blog\/og\/attention-basics\.webp"/);
-    const webp = await readFile(path.join(DIST, "og/attention-basics.webp"));
-    assert.equal(webp.subarray(8, 12).toString("ascii"), "WEBP");
-    assert.equal(webp.readUInt16LE(26) & 0x3fff, 512, "twice the widest card column");
-    assert.ok(webp.length < 16_000, `thumbnail is ${webp.length} bytes`);
+  it("marks featured posts, except under the heading that says so", async () => {
+    const [home, posts] = [await read("index.html"), await read("posts/index.html")];
+    assert.match(home, /추천 글<\/h2>/);
+    assert.doesNotMatch(home, /class="featured-badge"/);
+    assert.match(posts, /class="featured-badge"[^>]*>추천</);
+    assert.doesNotMatch(home, /전체 글 보기/, "the home page already shows all four posts");
+  });
+
+  it("draws every social card at 1200×630, and no list thumbnails", async () => {
+    const cards = await readdir(path.join(DIST, "og"));
+    assert.ok(cards.includes("index.png") && cards.includes("structural-analysis-notes.png"));
+    for (const card of cards) {
+      assert.match(card, /\.png$/);
+      const png = await readFile(path.join(DIST, "og", card));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630], card);
+    }
   });
 });
 
@@ -181,6 +213,25 @@ describe("fixture site in a browser", () => {
     return { page, problems };
   }
 
+  /** The page's fonts are in and, with JavaScript, the formulas have been fitted with them. */
+  async function fontsLoaded(page, { javaScriptEnabled = true } = {}) {
+    await page.waitForLoadState("load");
+    while ((await page.evaluate(() => document.fonts.status)) !== "loaded") await sleep(20);
+    // Without JavaScript the callback would never run.
+    if (javaScriptEnabled) await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  }
+
+  /** Whether the focus ring is drawn half-way down an element's left and right sides. */
+  async function ringShows(page, locator) {
+    const { x, y, width, height } = await locator.boundingBox();
+    // 2px wide, 2px from the element: its middle is 3px out.
+    const clip = { x: Math.floor(x) - 3, y: Math.floor(y + height / 2), width: Math.ceil(width) + 6, height: 1 };
+    const { data, info } = await sharp(await page.screenshot({ clip })).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    // --accent, give or take the page's noise texture.
+    const accent = (i) => [0xe8, 0xa8, 0x49].every((value, c) => Math.abs(data[i * info.channels + c] - value) < 6);
+    return accent(0) && accent(info.width - 1);
+  }
+
   it("renders every page without script errors", async () => {
     for (const pathname of ["/blog/", "/blog/posts/", "/blog/about/", "/blog/structural-analysis-notes/", "/blog/does-not-exist/"]) {
       const { page, problems } = await open(pathname);
@@ -193,11 +244,13 @@ describe("fixture site in a browser", () => {
   it("has no WCAG 2.2 AA accessibility violations (axe-core)", async () => {
     const pages = [
       ["/blog/", 1360],
+      ["/blog/", 390],
       ["/blog/posts/", 1360],
       ["/blog/about/", 1360],
       ["/blog/structural-analysis-notes/", 1360],
       ["/blog/structural-analysis-notes/", 390],
       ["/blog/plain-markdown-post/", 390],
+      ["/blog/column-buckling-notes/", 390],
       ["/blog/does-not-exist/", 1360],
     ];
     const failures = [];
@@ -266,21 +319,17 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("works on a phone: menu toggles, inline TOC opens, nothing overflows sideways", async () => {
+  it("works on a phone: inline TOC opens, nothing overflows sideways", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `page scrolls sideways by ${overflow}px`);
-
-    const button = page.locator("#mobile-menu-btn");
-    await button.click();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    await page.keyboard.press("Escape");
-    assert.equal(await button.getAttribute("aria-expanded"), "false");
 
     await page.locator(".toc-inline summary").click();
     await page.locator(".toc-inline a", { hasText: "결과 비교" }).click();
     await page.waitForFunction(() => location.hash === "#%EA%B2%B0%EA%B3%BC-%EB%B9%84%EA%B5%90" || decodeURIComponent(location.hash) === "#결과-비교");
     assert.equal(await page.locator(".toc-inline").getAttribute("open"), null, "inline TOC closes after a jump");
+    const copy = page.locator(".expressive-code .copy button").first();
+    assert.equal(await copy.evaluate((button) => getComputedStyle(button).opacity), "1", "code shows through the copy button");
     await page.context().close();
   });
 
@@ -373,30 +422,77 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("lists posts compactly with text aligned to the page title", async () => {
-    const { page } = await open("/blog/posts/", { viewport: { width: 1440, height: 900 } });
-    const m = await page.evaluate(() => ({
-      heights: [...document.querySelectorAll(".post-card")].map((c) => c.getBoundingClientRect().height),
-      media: document.querySelector(".post-card-media").getBoundingClientRect().left,
-      h1: document.querySelector("h1").getBoundingClientRect().left,
-    }));
-    assert.ok(m.heights.every((h) => h < 300), `cards are ${m.heights.join(", ")}px tall`);
-    assert.ok(Math.abs(m.media - m.h1) <= 2, "thumbnail column starts at the page grid");
-    await page.context().close();
-
-    const { page: phone } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, isMobile: true });
-    await phone.waitForLoadState("networkidle");
-    const p = await phone.evaluate(() => ({
-      title: document.querySelector(".post-card-title").getBoundingClientRect().left,
-      h1: document.querySelector("h1").getBoundingClientRect().left,
-      fetched: performance.getEntriesByType("resource").filter((e) => e.name.includes("/og/")).length,
-    }));
-    assert.ok(Math.abs(p.title - p.h1) <= 2, "card text lines up with the title on a phone");
-    assert.equal(p.fetched, 0, "phones neither show nor download the generated card thumbnails");
-    await phone.context().close();
+  it("lists posts as rows of text that open the post wherever they are clicked", async () => {
+    const TITLE = "'어텐션'은 무엇을 보는가: 가중합으로 다시 읽기";
+    for (const viewport of [{ width: 1360, height: 900 }, { width: 390, height: 844 }]) {
+      const { page } = await open("/blog/posts/", { viewport });
+      await page.waitForLoadState("networkidle");
+      const downloads = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => e.name.includes("/og/")).length);
+      assert.equal(downloads, 0, "a list downloads no social cards");
+      const row = page.locator(".post-card").nth(1);
+      // The link is the title, not the date, tags and description too.
+      assert.equal(await row.getByRole("link").count(), 1);
+      assert.equal(await row.getByRole("link", { name: TITLE, exact: true }).count(), 1);
+      // Keyboard focus rings the whole row, clear of the text.
+      await page.locator("#site-header nav a").last().focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const ring = await row.locator("a").evaluate((a) => {
+        const { outlineStyle, left, right, top, bottom } = getComputedStyle(a, "::after");
+        return { focused: a === document.activeElement, title: getComputedStyle(a).outlineStyle, row: outlineStyle, left, right, top, bottom };
+      });
+      assert.deepEqual(ring, { focused: true, title: "none", row: "solid", left: "-12px", right: "-12px", top: "0px", bottom: "0px" });
+      for (const part of [".post-card-meta time", ".post-card-desc"]) {
+        await page.goto(`${server.origin}/blog/posts/`);
+        const box = await row.locator(part).boundingBox();
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForURL("**/attention-basics/");
+      }
+      await page.context().close();
+    }
   });
 
-  it("never strands a meta separator, and keeps wide content inside the column", async () => {
+  it("lines the header, titles, columns and footer up on one frame", async () => {
+    // Text edges, not boxes: links have padding around them.
+    const edges = (page) =>
+      page.evaluate(() => {
+        const text = (selector) => {
+          const el = document.querySelector(selector);
+          if (!el) return null;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 1);
+          return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) };
+        };
+        return {
+          left: [".wordmark", "h1", ".post-card-title", ".prose p", ".footer p"].map((s) => text(s)?.left).filter((x) => x !== undefined),
+          right: ["#site-header nav a:last-child", ".footer li:last-child a"].map((s) => text(s).right),
+          end: document.querySelector(".footer").getBoundingClientRect().top - ([...document.querySelectorAll(".post-card")].at(-1)?.getBoundingClientRect().bottom ?? NaN),
+          margin: [".post-card-meta time", ".toc-sticky nav a"].map((s) => text(s)?.left).find((x) => x !== undefined && x > 0),
+        };
+      });
+    const spread = (xs) => Math.max(...xs) - Math.min(...xs);
+    for (const width of [1360, 1024, 390]) {
+      const margins = [];
+      const ends = [];
+      for (const pathname of ["/blog/", "/blog/posts/", "/blog/about/", "/blog/nope/", "/blog/structural-analysis-notes/"]) {
+        const { page } = await open(pathname, { viewport: { width, height: 900 } });
+        const e = await edges(page);
+        assert.ok(spread(e.left) <= 1, `${pathname} @${width}: left edges at ${e.left}`);
+        if (width >= 1024) {
+          assert.ok(spread(e.right) <= 1, `${pathname} @${width}: right edges at ${e.right}`);
+          if (e.margin) margins.push(e.margin);
+        }
+        if (e.end) ends.push(e.end);
+        await page.context().close();
+      }
+      assert.ok(ends.length === 2 && spread(ends) <= 1, `space under the lists @${width}: ${ends}`);
+      // Dates in a list stand where a post has its table of contents.
+      if (width >= 1024) assert.ok(margins.length === 3 && spread(margins) <= 1, `margin column @${width}: ${margins}`);
+    }
+  });
+
+  it("never strands a meta separator, and keeps a video inside the column", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 320, height: 700 } });
     const firstOnLine = await page.evaluate(() => {
       const box = document.querySelector(".post-meta").getBoundingClientRect();
@@ -406,28 +502,35 @@ describe("fixture site in a browser", () => {
         .map((el) => el.getBoundingClientRect().left - box.left);
     });
     assert.ok(firstOnLine.length >= 2, "the meta row wraps at 320px");
-    await page.context().close();
-
-    const { page: math } = await open("/blog/column-buckling-notes/", { viewport: { width: 375, height: 740 }, isMobile: true });
-    const tagged = math.locator("#eq-3\\.14");
-    await tagged.scrollIntoViewIfNeeded();
-    const t = await math.evaluate(() => {
-      const d = document.getElementById("eq-3.14");
-      const bases = d.querySelectorAll(".katex-html > .katex-base");
-      return {
-        tag: d.querySelector(".katex-tag").getBoundingClientRect().left,
-        formulaEnd: bases[bases.length - 1].getBoundingClientRect().right,
-        focusable: d.getAttribute("tabindex"),
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      };
+    // The same for tags, once there are enough to wrap: every line starts
+    // with a tag at the page's left edge.
+    const tags = await page.evaluate(() => {
+      const list = document.querySelector(".post-tags");
+      for (let i = 0; i < 6; i++) list.append(list.firstElementChild.cloneNode(true));
+      const starts = [...list.children].map((li) => {
+        const range = document.createRange();
+        range.selectNodeContents(li);
+        return { line: li.offsetTop, x: range.getBoundingClientRect().left };
+      });
+      const lines = Object.values(Object.groupBy(starts, ({ line }) => line)).map(([first]) => first.x);
+      const box = list.getBoundingClientRect();
+      const clip = parseFloat(/inset\((?:0px )*([\d.]+)px\)/.exec(getComputedStyle(list).clipPath)?.[1] ?? "0");
+      return { lines, edge: box.left + clip, h1: document.querySelector("h1").getBoundingClientRect().left };
     });
-    assert.ok(t.tag >= t.formulaEnd - 1, "the equation number follows the formula instead of covering it");
-    assert.equal(t.focusable, "0", "a formula that scrolls can be scrolled from the keyboard");
-    assert.ok(t.overflow <= 0);
-    const rows = math.locator(".katex-display:has(#eq-3\\.16)");
-    assert.equal(await rows.getAttribute("tabindex"), null, "a numbered align block that fits is not a scroll region");
-    assert.equal(await rows.locator("#eq-3\\.15").count(), 1, "each row has its own address");
-    await math.context().close();
+    assert.ok(tags.lines.length >= 2, "the tags wrap");
+    assert.equal(tags.edge, tags.h1, "what is left of the title is clipped");
+    assert.deepEqual([...new Set(tags.lines)], [tags.h1], "each line starts with a tag, not a separator");
+    // The revision date has its own row, whichever font has loaded: when it
+    // wrapped by width, the page shifted as fonts came in.
+    for (const width of [320, 390, 600]) {
+      await page.setViewportSize({ width, height: 700 });
+      const rows = await page.evaluate(() => {
+        const y = (s) => document.querySelector(s).getBoundingClientRect().top;
+        return { date: y(".post-meta-row > time"), reading: y(".reading-time"), updated: y(".post-updated") };
+      });
+      assert.ok(rows.updated > rows.date + 10 && Math.abs(rows.reading - rows.date) < 10, `@${width}: ${JSON.stringify(rows)}`);
+    }
+    await page.context().close();
 
     const { page: video } = await open("/blog/plain-markdown-post/", { viewport: { width: 375, height: 740 }, isMobile: true });
     const v = await video.evaluate(() => ({
@@ -436,6 +539,246 @@ describe("fixture site in a browser", () => {
     }));
     assert.ok(v.iframe <= 340 && v.overflow <= 0, `a 560px YouTube embed fits (${v.iframe}px, overflow ${v.overflow})`);
     await video.context().close();
+  });
+
+  it("keeps every formula and its number inside the column of a phone, with and without JavaScript", async () => {
+    for (const javaScriptEnabled of [true, false]) {
+      for (const width of [320, 360, 390]) {
+        const { page } = await open("/blog/column-buckling-notes/", { viewport: { width, height: 740 }, isMobile: true, javaScriptEnabled });
+        await fontsLoaded(page, { javaScriptEnabled });
+        const at = `@${width}px ${javaScriptEnabled ? "with" : "without"} JavaScript`;
+        const { overflow, column, rows } = await page.evaluate(() => {
+          const box = (el) => (({ left, right }) => ({ left, right }))(el.getBoundingClientRect());
+          return {
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            column: box(document.querySelector(".prose")),
+            rows: [...document.querySelectorAll(".katex-html:has(> .katex-tag)")].map((row) => ({
+              number: box(row.querySelector(".katex-tag > :last-child")),
+              formula: box(row.querySelector(".eq-body")),
+              name: row.querySelector(".katex-tag").textContent.trim(),
+            })),
+          };
+        });
+        assert.ok(overflow <= 0, `${at} the page scrolls sideways by ${overflow}px`);
+        assert.equal(rows.length, 4);
+        for (const { name, number, formula } of rows) {
+          assert.ok(number.right <= column.right + 0.5 && formula.left >= column.left - 0.5, `${at} ${name} ends at ${number.right}, the column at ${column.right}`);
+          assert.ok(number.left >= formula.right + 8, `${at} ${name} starts at ${number.left}, its formula ends at ${formula.right}`);
+        }
+        // Two integrals and a sum of fractions wrap instead of scrolling.
+        if (width >= 360) {
+          for (const id of ["eq-3\\.14", "eq-3\\.17"]) {
+            const { over, lines } = await page.locator(`#${id} .eq-body`).evaluate((el) => ({
+              over: el.scrollWidth - el.clientWidth,
+              lines: new Set([...el.querySelectorAll(".katex-base")].map((b) => Math.round(b.getBoundingClientRect().bottom / 20))).size,
+            }));
+            assert.ok(over <= 0 && lines > 1, `${at} #${id}: ${over}px too wide on ${lines} lines`);
+          }
+        }
+        await page.context().close();
+      }
+    }
+  });
+
+  it("shrinks a formula that is a little too wide, and centres one that fits", async () => {
+    // Without motion, as the script must not measure a size that is still changing.
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 900 }, reducedMotion: "reduce" });
+    await fontsLoaded(page);
+    const lines = await page.evaluate(() =>
+      [...document.querySelectorAll(".katex-display")].map((el) => {
+        const column = el.getBoundingClientRect();
+        const boxes = [...el.querySelectorAll(".katex-base")].map((b) => b.getBoundingClientRect());
+        return {
+          // A longer one leaves no room for equal space on both sides.
+          short: boxes.at(-1).right - boxes[0].left < column.width * 0.7,
+          offCentre: (boxes[0].left + boxes.at(-1).right) / 2 - (column.left + column.right) / 2,
+          wrapped: boxes.some((b, i) => i > 0 && b.left < boxes[i - 1].right - 1),
+          fit: el.querySelector(".katex-html").style.getPropertyValue("--fit"),
+        };
+      }),
+    );
+    assert.ok(lines.filter(({ short }) => short).length >= 3);
+    for (const [i, { short, offCentre, wrapped, fit }] of lines.entries()) {
+      assert.ok(!wrapped && fit === "", `formula ${i + 1} is on one line at its own size`);
+      if (short) assert.ok(Math.abs(offCentre) < 2, `formula ${i + 1} is ${offCentre}px off centre`);
+    }
+    /** Narrows the column until a formula is a tenth too wide, and waits for it to be fitted. */
+    const narrow = async (formula, scales) => {
+      await formula.evaluate((el, scales) => {
+        const width = [...el.querySelectorAll(".katex-base")].reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+        const beside = el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right;
+        const number = el.parentElement.querySelector(".katex-tag > :last-child");
+        const numberWidth = Math.min(beside, number.getBoundingClientRect().width + parseFloat(getComputedStyle(number).marginLeft));
+        document.querySelector(".prose").style.width = `${scales ? (width + numberWidth) * 0.9 : width * 0.9 + numberWidth}px`;
+        dispatchEvent(new Event("resize"));
+      }, scales);
+      await page.waitForFunction((el) => el.parentElement.style.getPropertyValue("--fit") !== "", await formula.elementHandle());
+      return formula.evaluate((el) => ({ fit: Number(el.parentElement.style.getPropertyValue("--fit")), over: el.scrollWidth - el.clientWidth, height: el.offsetHeight, focusable: el.tabIndex === 0 }));
+    };
+    const formula = page.locator("#eq-3\\.17 .eq-body");
+    const full = await formula.evaluate((el) => el.offsetHeight);
+    const fitted = await narrow(formula, false);
+    assert.ok(fitted.fit > 0.85 && fitted.fit < 0.9, `--fit is ${fitted.fit}`);
+    assert.ok(fitted.over <= 0 && fitted.height <= full, "it is still on one line");
+    assert.equal(fitted.focusable, false, "it doesn't scroll, so Tab passes it by");
+
+    // The numbers of an align block shrink with its rows, or they would drift apart.
+    const rows = page.locator(".katex-display:has(#eq-3\\.16) .eq-body");
+    assert.ok((await narrow(rows, true)).fit > 0.8);
+    const offsets = await rows.evaluate((el) => {
+      const equals = [...el.querySelectorAll(".mrel")].map((sign) => sign.getBoundingClientRect().bottom);
+      return ["eq-3.15", "eq-3.16"].map((id, i) => document.getElementById(id).getBoundingClientRect().bottom - equals[i]);
+    });
+    assert.ok(Math.abs(offsets[0] - offsets[1]) < 0.5, `the numbers sit ${offsets}px off their rows`);
+    await page.context().close();
+  });
+
+  it("lets the keyboard scroll only the formula that has to scroll, and shows its focus ring", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 740 }, reducedMotion: "reduce" });
+    await fontsLoaded(page);
+    const regions = page.locator(".eq-body[tabindex]");
+    assert.deepEqual(await regions.evaluateAll((els) => els.map((el) => [el.closest("[id]").id, el.getAttribute("role"), el.tabIndex])), [["eq-3.18", "region", 0]]);
+    assert.match(await regions.getAttribute("aria-label"), /^수식 \d+ \(가로로 스크롤 가능\)$/);
+    await regions.scrollIntoViewIfNeeded();
+    // The edge where it goes on fades by a mask, which would hide the ring too.
+    assert.notEqual(await regions.evaluate((el) => getComputedStyle(el).maskImage), "none");
+    await page.locator("#강성-행렬-mathbfk의-조립 .heading-anchor").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.className), "eq-body");
+    assert.ok(await ringShows(page, regions), "the focus ring is drawn on both sides");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+    await page.context().close();
+  });
+
+  it("lands on a numbered formula, and stays where a reload puts the reader back", async () => {
+    // Safari doesn't keep the text in place when what is above it changes height.
+    const noAnchoring = { content: "html { overflow-anchor: none }" };
+    const settled = async (page) => {
+      await fontsLoaded(page);
+      return page.evaluate(async () => {
+        const top = () => document.getElementById("eq-3.18").getBoundingClientRect().top;
+        for (let last = NaN, same = 0; same < 5; ) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          same = top() === last ? same + 1 : 0;
+          last = top();
+        }
+        return top();
+      });
+    };
+    for (const viewport of [{ width: 1360, height: 700 }, { width: 390, height: 700 }]) {
+      const at = `@${viewport.width}px`;
+      const { page } = await open("/blog/plain-markdown-post/", { viewport });
+      await page.addInitScript(({ content }) => {
+        new MutationObserver((_, observer) => {
+          if (!document.head) return;
+          observer.disconnect();
+          document.head.append(Object.assign(document.createElement("style"), { textContent: content }));
+        }).observe(document, { childList: true, subtree: true });
+      }, noAnchoring);
+      await page.addStyleTag(noAnchoring);
+      // Through the client router, by a click (which also counts as touching the page).
+      await page.locator('.prose a[href="/blog/structural-analysis-notes/"]').evaluate((a) => (a.href = "/blog/column-buckling-notes/#eq-3.18"));
+      await page.locator('.prose a[href="/blog/column-buckling-notes/#eq-3.18"]').click();
+      await page.waitForURL("**/column-buckling-notes/#eq-3.18");
+      let top = await settled(page);
+      assert.ok(top >= 60 && top <= 100, `${at} through the router it lands at ${Math.round(top)}px`);
+
+      const { page: direct } = await open("/blog/does-not-exist/", { viewport });
+      await direct.goto(`${server.origin}/blog/column-buckling-notes/#eq-3.18`);
+      await direct.addStyleTag(noAnchoring);
+      top = await settled(direct);
+      assert.ok(top >= 60 && top <= 100, `${at} opened directly it lands at ${Math.round(top)}px`);
+
+      // Read on, then reload: the browser puts back the old position.
+      await direct.mouse.wheel(0, 900);
+      await direct.waitForFunction(() => scrollY > 0 && document.getElementById("eq-3.18").getBoundingClientRect().top < -300);
+      await settled(direct);
+      await direct.reload();
+      // Give or take what late fonts move; the address would put it at 80px.
+      const back = await settled(direct);
+      assert.ok(back < -400, `${at} after a reload the formula is at ${Math.round(back)}px`);
+      await direct.context().close();
+      await page.context().close();
+    }
+  });
+
+  it("starts no line with a lone particle, and breaks no short formula", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 430, height: 740 } });
+    await fontsLoaded(page);
+    // In a column this narrow a line breaks wherever it may (but not inside a word for want of room).
+    const breaks = await page.addStyleTag({ content: ".prose { width: 1px } .prose * { overflow-wrap: normal !important } .glue.whole { white-space: nowrap }" });
+    const { lone, glued } = await page.evaluate(() => {
+      const lone = [];
+      let glued = 0;
+      for (const block of document.querySelectorAll(".prose p, .prose li, .prose figcaption")) {
+        // Each visible character, or formula box, with the one before it.
+        let before = null;
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          if (node.parentElement.closest(".katex-mathml")) continue;
+          const box = node.parentElement.closest(".katex-base");
+          if (box) {
+            before = { char: "식", rect: box.getBoundingClientRect() };
+            continue;
+          }
+          for (let i = 0; i < node.length; i++) {
+            const range = document.createRange();
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const char = node.data[i];
+            const rect = range.getBoundingClientRect();
+            if (/[가-힣]/.test(char) && before && /[^\s가-힣]|식/.test(before.char) && !/[-/·.,:]/.test(before.char)) {
+              glued++;
+              if (rect.left < before.rect.left && rect.top > before.rect.top) lone.push(`${before.char}|${node.data.slice(i, i + 8)}`);
+            }
+            before = { char, rect };
+          }
+        }
+      }
+      return { lone, glued };
+    });
+    assert.ok(glued > 20, `the fixture has ${glued} particles after a formula, link, code or bracket`);
+    assert.deepEqual(lone, []);
+    await breaks.evaluate((style) => style.remove());
+
+    const { count, split, wide } = await page.evaluate(() => {
+      const prose = document.querySelector(".prose");
+      const inline = [...prose.querySelectorAll(":not(.katex-display) > .katex")].map((formula) => [...formula.querySelectorAll(".katex-base")]);
+      const short = inline.filter((boxes) => boxes.length > 1 && boxes.map((box) => box.textContent).join("").length <= 12);
+      const split = new Set();
+      // Every width of a phone's column.
+      for (let width = 382; width >= 260; width -= 2) {
+        prose.style.width = `${width}px`;
+        for (const boxes of short) {
+          const lefts = boxes.map((box) => box.getBoundingClientRect().left);
+          if (lefts.some((left, i) => i > 0 && left < lefts[i - 1])) split.add(`${boxes[0].parentElement.textContent} @${width}px`);
+        }
+      }
+      // With large text a word can be wider than the column: then it has to wrap.
+      prose.style.width = "5.5rem";
+      const edge = prose.getBoundingClientRect().right;
+      const wide = short.filter((boxes) => boxes.at(-1).closest(".glue")?.getBoundingClientRect().right > edge + 1).map((boxes) => boxes[0].parentElement.textContent);
+      return { count: short.length, split: [...split], wide };
+    });
+    assert.ok(count >= 3, `${count} short formulas of several boxes`);
+    assert.deepEqual(split, []);
+    assert.deepEqual(wide, []);
+    // With Pretendard (not loaded here) Chromium would draw the particle after this link in the link's colour.
+    const joiner = await page.locator('.prose a[href="/blog/structural-analysis-notes/"]:has(.katex)').evaluate((a) => getComputedStyle(a, "::after").content);
+    assert.equal(joiner, "none");
+    // What holds a particle to a link would be an empty line below a linked picture.
+    const below = await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/blog/";
+      link.innerHTML = '<img alt="" width="100" height="50" style="margin: 0">';
+      const paragraph = document.querySelector(".prose").appendChild(document.createElement("p"));
+      paragraph.append(link);
+      return paragraph.getBoundingClientRect().bottom - link.firstChild.getBoundingClientRect().bottom;
+    });
+    assert.ok(below < 1, `${below}px below a linked picture`);
+    await page.context().close();
   });
 
   it("prints code, tables and collapsed details in full on light paper", async () => {
@@ -450,6 +793,7 @@ describe("fixture site in a browser", () => {
       sidebar: getComputedStyle(document.querySelector(".toc-column")).display,
       codeBreak: getComputedStyle(document.querySelector(".prose .expressive-code")).breakInside,
       tableFont: getComputedStyle(document.querySelector(".prose table")).fontSize,
+      mask: getComputedStyle(document.querySelector(".table-scroll")).maskImage,
     }));
     assert.deepEqual(p, {
       pre: "visible",
@@ -459,37 +803,134 @@ describe("fixture site in a browser", () => {
       sidebar: "none",
       codeBreak: "avoid",
       tableFont: "12.8px",
+      mask: "none",
     });
     await page.context().close();
+
+    const { page: links } = await open("/blog/plain-markdown-post/");
+    await links.emulateMedia({ media: "print" });
+    const address = await links.locator('.prose a[href="https://docs.astro.build/"]').evaluate((a) => getComputedStyle(a, "::after").content);
+    assert.match(address, /https:\/\/docs\.astro\.build\//, "a printed link shows where it leads");
+    await links.context().close();
   });
 
-  it("keeps navigation usable without JavaScript and in forced-colors mode", async () => {
-    const { page } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
-    const phone = await page.evaluate(() => ({
-      header: document.getElementById("site-header").getBoundingClientRect().bottom,
-      h1: document.querySelector("h1").getBoundingClientRect().top,
-    }));
-    assert.ok(phone.h1 >= phone.header, "the no-JS menu does not cover the title");
-    await page.setViewportSize({ width: 1360, height: 900 });
-    const navs = await page.evaluate(() => [...document.querySelectorAll("#site-header nav")].filter((n) => n.offsetParent !== null).length);
-    assert.equal(navs, 1, "desktop shows one navigation, not both");
-    await page.context().close();
+  it("shows the three links at every width, without JavaScript and with a large font", async () => {
+    const LINKS = ["홈", "전체 글", "소개"];
+    const check = async (page, label) => {
+      const header = page.locator("#site-header");
+      assert.equal(await header.locator("nav").count(), 1, label);
+      for (const name of LINKS) assert.equal(await header.getByRole("link", { name, exact: true }).isVisible(), true, `${label}: ${name}`);
+      const m = await page.evaluate(() => {
+        const bar = document.getElementById("site-header").getBoundingClientRect();
+        return {
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          inside: [...document.querySelectorAll("#site-header a")].every((a) => {
+            const r = a.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.bottom;
+          }),
+          clear: document.querySelector("h1").getBoundingClientRect().top >= bar.bottom,
+        };
+      });
+      assert.ok(m.sideways <= 0, `${label}: scrolls sideways by ${m.sideways}px`);
+      assert.ok(m.inside, `${label}: every link is inside the header`);
+      assert.ok(m.clear, `${label}: the title starts below the header`);
+    };
+    for (const javaScriptEnabled of [true, false]) {
+      const { page } = await open("/blog/structural-analysis-notes/", { javaScriptEnabled });
+      for (const width of [320, 390, 768, 1360]) {
+        await page.setViewportSize({ width, height: 800 });
+        await check(page, `${width}px, JavaScript ${javaScriptEnabled}`);
+      }
+      await page.context().close();
+    }
+    // A browser's default font size at twice the usual 16px.
+    const { page: large } = await open("/blog/structural-analysis-notes/");
+    const cdp = await large.context().newCDPSession(large);
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+    for (const pathname of ["/blog/", "/blog/about/", "/blog/structural-analysis-notes/"]) {
+      await large.goto(`${server.origin}${pathname}`);
+      assert.equal(await large.evaluate(() => getComputedStyle(document.documentElement).fontSize), "32px");
+      for (const width of [320, 390, 768, 1360]) {
+        await large.setViewportSize({ width, height: 800 });
+        await check(large, `${pathname} ${width}px at 32px`);
+      }
+    }
+    await large.context().close();
+  });
 
-    // No script adds the scrolled look, so the wide fixed header has it
-    // from the start. (A fresh page: resizing would start a transition.)
-    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
-    const bar = await wide.evaluate(() => {
-      const style = getComputedStyle(document.getElementById("site-header"));
-      return { position: style.position, background: style.backgroundColor };
-    });
-    assert.equal(bar.position, "fixed");
-    assert.notEqual(bar.background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
-    await wide.context().close();
+  it("keeps the header in view while reading, with a backdrop, and marks the current page", async () => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1360, height: 900 }]) {
+      const { page } = await open("/blog/structural-analysis-notes/", { viewport });
+      await page.evaluate(() => window.scrollTo({ top: 2000, behavior: "instant" }));
+      await page.waitForFunction(() => document.getElementById("site-header").classList.contains("scrolled"));
+      const m = await page.evaluate(() => [window.scrollY, document.getElementById("site-header").getBoundingClientRect().top]);
+      assert.deepEqual(m, [2000, 0], `@${viewport.width}`);
+      await page.context().close();
+    }
+
+    // Where the links take a second row, it scrolls away with the page.
+    const { page: narrow } = await open("/blog/structural-analysis-notes/", { viewport: { width: 320, height: 700 } });
+    await narrow.evaluate(() => window.scrollTo({ top: 2000, behavior: "instant" }));
+    assert.ok((await narrow.evaluate(() => document.getElementById("site-header").getBoundingClientRect().bottom)) < 0);
+    await narrow.context().close();
+
+    // No script adds the scrolled look, so the header has it from the start.
+    const { page: noJs } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
+    const background = await noJs.evaluate(() => getComputedStyle(document.getElementById("site-header")).backgroundColor);
+    assert.notEqual(background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
+    await noJs.context().close();
 
     const { page: forced } = await open("/blog/", { forcedColors: "active" });
     const current = await forced.evaluate(() => getComputedStyle(document.querySelector('nav a[aria-current="page"]')).textDecorationLine);
     assert.equal(current, "underline", "the current page is marked without colour");
     await forced.context().close();
+  });
+
+  it("sets Korean headings in the serif, and loads that font once", async () => {
+    const { page, problems } = await open("/blog/", { viewport: { width: 1360, height: 900 } });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    // The fonts that really drew an element, by the browser's own account.
+    const drawnWith = async (selector) => {
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+      return fonts.map((font) => font.familyName).join(", ");
+    };
+    const loaded = () => page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("Heading KR") && f.status === "loaded"));
+    const requests = [];
+    page.on("request", (request) => request.url().includes("/fonts/heading") && requests.push(request.url()));
+    await page.reload();
+    await loaded();
+    assert.equal(await page.evaluate(() => document.fonts.check("600 20px 'Heading KR'", "구조공학")), true);
+    assert.match(await drawnWith("h1"), /Noto Serif KR/);
+    assert.match(await drawnWith(".post-card-title a"), /Noto Serif KR/);
+
+    await page.evaluate(() => (window.rule = [...document.querySelectorAll("head style")].find((s) => s.textContent.includes("Heading KR"))));
+    await page.locator(".post-card-title a").first().click();
+    await page.waitForURL("**/structural-analysis-notes/");
+    await page.locator("h1", { hasText: "단순보" }).waitFor();
+    assert.equal(await page.evaluate(() => window.rule.isConnected), true, "the font's rule stays in place across the navigation");
+    await page.waitForLoadState("networkidle");
+    await loaded();
+    assert.equal(await page.evaluate(() => document.fonts.check("600 20px 'Heading KR'", "단순보")), true);
+    for (const selector of ["h1", ".prose h2", ".prose h3"]) assert.match(await drawnWith(selector), /Noto Serif KR/, selector);
+    // Emphasis within a heading too: running text sets it in another stack.
+    await page.locator(".prose h3").first().evaluate((h) => h.replaceChildren(Object.assign(document.createElement("em"), { textContent: "가정" })));
+    assert.equal(await drawnWith(".prose h3 em"), "Noto Serif KR SemiBold");
+    assert.deepEqual(requests.length, 1, `font requests: ${requests}`);
+
+    // Running text, quotes included, stays in one upright sans.
+    const quote = await page.evaluate(() => {
+      const style = getComputedStyle(document.querySelector(".prose blockquote"));
+      return { style: style.fontStyle, same: style.fontFamily === getComputedStyle(document.querySelector(".prose")).fontFamily };
+    });
+    assert.deepEqual(quote, { style: "normal", same: true });
+    assert.deepEqual(problems, []);
+    await page.context().close();
+    // The admin has none of it: a new post's syllables aren't in the file.
+    assert.doesNotMatch(await read("admin/index.html"), /fonts\/heading/);
   });
 
   it("lands on a #section in another post after a client-side navigation", async () => {
@@ -499,8 +940,11 @@ describe("fixture site in a browser", () => {
       await page.waitForURL("**/structural-analysis-notes/**");
       // Let the smooth scroll and any late style application settle.
       await page.waitForTimeout(1500);
-      const top = await page.evaluate(() => document.getElementById("결과-비교").getBoundingClientRect().top);
-      assert.ok(top > 40 && top < 160, `@${viewport.width}px the heading is at ${Math.round(top)}px`);
+      const { top, header } = await page.evaluate(() => ({
+        top: document.getElementById("결과-비교").getBoundingClientRect().top,
+        header: document.getElementById("site-header").getBoundingClientRect().bottom,
+      }));
+      assert.ok(top > header && top < 160, `@${viewport.width}px the heading is at ${Math.round(top)}px, the header ends at ${header}px`);
       await page.context().close();
     }
   });
@@ -518,62 +962,7 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("closes the phone menu when the reader taps or tabs away", async () => {
-    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
-    const button = page.locator("#mobile-menu-btn");
-    await button.click();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    await page.locator(".prose p").first().tap();
-    assert.equal(await button.getAttribute("aria-expanded"), "false", "a tap outside closes it");
-    await button.click();
-    for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
-    assert.equal(await button.getAttribute("aria-expanded"), "false", "focus leaving the header closes it");
-    await page.context().close();
-  });
-
-  it("shows the links or the menu button at every width, whatever the default font size", async () => {
-    const shown = async (page) => ({
-      links: await page.locator('#site-header nav[aria-label="주 메뉴"]').isVisible(),
-      button: await page.locator("#mobile-menu-btn").isVisible(),
-    });
-
-    // At the usual 16px the switch stays at 768px.
-    const { page: usual } = await open("/blog/structural-analysis-notes/", { viewport: { width: 767, height: 700 } });
-    assert.deepEqual(await shown(usual), { links: false, button: true }, "767px");
-    for (const width of [768, 769]) {
-      await usual.setViewportSize({ width, height: 700 });
-      assert.deepEqual(await shown(usual), { links: true, button: false }, `${width}px`);
-    }
-    await usual.context().close();
-
-    // Chrome's "Large" font size is 20px, which moves Tailwind's md: (48rem)
-    // to 960px: a 900px window is then on the phone side of it.
-    const large = async (options = {}) => {
-      const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 900, height: 700 }, ...options });
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20 } });
-      await page.reload();
-      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "20px");
-      return page;
-    };
-    const page = await large();
-    assert.deepEqual(await shown(page), { links: false, button: true }, "900px at 20px");
-    await page.locator("#mobile-menu-btn").click();
-    assert.equal(await page.locator("#mobile-nav").isVisible(), true);
-    // Widening to the desktop links closes the menu, and it stays closed.
-    await page.setViewportSize({ width: 1000, height: 700 });
-    await page.locator('#mobile-menu-btn[aria-expanded="false"]').waitFor({ state: "attached" });
-    assert.deepEqual(await shown(page), { links: true, button: false }, "1000px at 20px");
-    await page.setViewportSize({ width: 900, height: 700 });
-    assert.equal(await page.locator("#mobile-nav").isVisible(), false);
-    await page.context().close();
-
-    const noJs = await large({ javaScriptEnabled: false });
-    assert.equal(await noJs.locator("#site-header nav:visible").count(), 1, "without JavaScript the link row shows");
-    await noJs.context().close();
-  });
-
-  it("wraps a long unbroken word in the phone TOC and in title-and-date rows", async () => {
+  it("wraps a long unbroken word in the phone TOC and in lists of posts", async () => {
     const title = "F.scaled_dot_product_attention과 FlashAttention 비교";
     const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     // Right edges of the row's parts, and of the row itself.
@@ -611,16 +1000,19 @@ describe("fixture site in a browser", () => {
     // The archive rows need an eleventh post and the fixture has four, so
     // build one row as posts.astro would, inside that page's style scope.
     const { page: list } = await open("/blog/posts/", { viewport: { width: 320, height: 740 } });
+    await list.locator(".post-card-title a").first().evaluate((el, text) => (el.textContent = text), `torch.nn.functional.${title}`);
+    inside(await edges(list, ".post-card", ".post-card-title, .post-card-desc"), "row of a post");
+    assert.ok((await sideways(list)) <= 0, "a post's title does not widen the page");
     const display = await list.evaluate((text) => {
-      const cards = document.querySelector("main .space-y-1");
-      const scope = [...cards.attributes].find((a) => a.name.startsWith("data-astro-cid-")).name;
+      const css = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).map((rule) => rule.cssText).join("\n");
+      const scope = /\.archive-list\[(data-astro-cid-\w+)\]/.exec(css)[1];
       const ul = document.createElement("ul");
       ul.className = "archive-list";
       const li = ul.appendChild(document.createElement("li"));
       li.appendChild(document.createElement("time")).textContent = "3월 2일";
       li.appendChild(document.createElement("a")).textContent = text;
       for (const el of [ul, ...ul.querySelectorAll("*")]) el.setAttribute(scope, "");
-      cards.after(ul);
+      document.querySelector("main").append(ul);
       return getComputedStyle(li).display;
     }, "scaled_dot_product_attention 구현 비교");
     assert.equal(display, "flex", "the row is styled as an archive row");
@@ -694,7 +1086,7 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("opens a figure wider than the column at full size, and closes it", async () => {
+  it("opens a figure wider than the column, and closes it", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
     const figure = page.locator(".prose figure img");
     await figure.scrollIntoViewIfNeeded();
@@ -718,19 +1110,140 @@ describe("fixture site in a browser", () => {
     await page.keyboard.press("Escape");
     await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
     await page.context().close();
+  });
 
-    // On a phone the figure scrolls sideways; the close button stays in view.
-    const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const small = phone.locator(".prose figure img");
-    await small.scrollIntoViewIfNeeded();
-    await phone.waitForFunction(() => document.querySelector(".prose figure img")?.complete);
-    await small.focus();
-    await phone.keyboard.press("Enter");
-    await phone.locator("#image-zoom[open]").waitFor();
-    await phone.evaluate(() => (document.getElementById("image-zoom").scrollLeft = 10_000));
-    const close = await phone.locator(".image-zoom-close").boundingBox();
-    assert.ok(close.x >= 0 && close.x + close.width <= 390, `close button at x=${close.x}`);
-    await phone.context().close();
+  it("shows a wide figure whole and as large as each window allows, however the phone is turned", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const figure = page.locator("#fig-1 img");
+    await figure.scrollIntoViewIfNeeded();
+    await page.locator("#fig-1 img.zoomable").waitFor();
+    const inline = await figure.boundingBox();
+    await figure.tap();
+    const dialog = page.locator("#image-zoom[open]");
+    await dialog.waitFor();
+    // Upright phone, turned while the figure is open, then a desktop window.
+    for (const [viewport, turned] of [[{ width: 390, height: 844 }, true], [{ width: 844, height: 390 }, false], [{ width: 1360, height: 850 }, false], [{ width: 320, height: 640 }, true]]) {
+      const at = `@${viewport.width}x${viewport.height}`;
+      await page.setViewportSize(viewport);
+      await page.waitForFunction((width) => innerWidth === width, viewport.width);
+      const image = await dialog.locator("img").boundingBox();
+      assert.ok(image.x >= 0 && image.y >= 0 && image.x + image.width <= viewport.width && image.y + image.height <= viewport.height, `${at} the figure is cut off: ${JSON.stringify(image)}`);
+      assert.equal(image.height > image.width, turned, `${at} ${turned ? "turned" : "upright"}`);
+      const [long, short] = [Math.max(image.width, image.height), Math.min(image.width, image.height)];
+      assert.ok(Math.abs(long / short - 2080 / 736) < 0.02, `${at} it keeps its proportions`);
+      if (viewport.width === 390) assert.ok(long >= 2 * inline.width, `${long}px long, ${inline.width}px in the text`);
+      for (const part of [".image-zoom-caption", ".image-zoom-file", ".image-zoom-close"]) {
+        const box = await dialog.locator(part).boundingBox();
+        assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${at} ${part} is in the window`);
+      }
+    }
+    // The text written between the tags follows the number on its line, with a space between.
+    for (const caption of ["#fig-1 figcaption", ".image-zoom-caption"]) {
+      const { text, line } = await page.locator(caption).evaluate((el) => {
+        const [number, description] = [el.querySelector(".caption-number"), el.querySelector("p")].map((part) => part.getClientRects()[0]);
+        return { text: el.textContent.replace(/\s+/g, " "), line: Math.abs(number.top - description.top) < 5 && description.left > number.right + 2 };
+      });
+      assert.match(text, /^그림 1\. 핀-핀 기둥의/, caption);
+      assert.ok(line, `${caption} is one line of text`);
+    }
+    assert.equal(await dialog.locator("[id]").count(), 0, "the caption's copy repeats no id");
+    const { violations } = await new AxeBuilder({ page }).include("#image-zoom").analyze();
+    assert.deepEqual(violations.map((v) => v.id), []);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("offers a figure's file when it has more to show, and leaves the figure open behind it", async () => {
+    // 1200px wide: twice what a phone shows, all of it on a desktop.
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const figure = page.locator("#fig-1 img");
+    await figure.scrollIntoViewIfNeeded();
+    await page.locator("#fig-1 img.zoomable").waitFor();
+    await figure.tap();
+    const link = page.locator("#image-zoom[open] .image-zoom-file");
+    assert.equal(await link.getAttribute("href"), `${server.origin}/blog/og/index.png`);
+    assert.notEqual(await link.getAttribute("data-astro-reload"), null, "the client router leaves the file to the browser");
+    const closed = await link.evaluate((a) => {
+      a.addEventListener("click", (event) => event.preventDefault());
+      a.click();
+      return !document.getElementById("image-zoom").open;
+    });
+    assert.equal(closed, false);
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await link.waitFor({ state: "hidden" });
+    await page.locator("#image-zoom .image-zoom-close").click();
+    await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
+
+    // An SVG that gives only its proportions reports 300×150.
+    const svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 400'/%3E";
+    await figure.evaluate((img, src) => Object.assign(img, { src, width: 1600, height: 400 }), svg);
+    await page.waitForFunction(() => document.querySelector("#fig-1 img").naturalWidth === 300);
+    await figure.click();
+    const box = await page.locator("#image-zoom[open] img").boundingBox();
+    assert.ok(box.width > 1300 && Math.abs(box.width / box.height - 4) < 0.02, `${box.width}x${box.height}`);
+    await page.context().close();
+  });
+
+  it("numbers tables, keeps their values whole on a phone and the first column in place", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    await fontsLoaded(page);
+    assert.match(await page.locator("figure#tbl-1 figcaption").innerText(), /^표 1\. 요소 수에 따른/);
+    assert.equal(await page.locator("#tbl-2 .table-scroll").getAttribute("aria-label"), "표 2 (가로로 스크롤 가능)");
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const { values, wrapped, over } = await page.locator("#tbl-1").evaluate((figure) => {
+        const lines = (cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        const values = [...figure.querySelectorAll("td")].filter((cell) => getComputedStyle(cell).textAlign === "right");
+        // Pretendard is not loaded here: give the font standing in for it the same width of digits (0.614em).
+        const table = figure.querySelector("table");
+        table.style.fontSize = "";
+        const size = parseFloat(getComputedStyle(table).fontSize);
+        const probe = values[0].appendChild(Object.assign(document.createElement("span"), { textContent: "0000000000" }));
+        table.style.fontSize = `${(size * size * 6.14) / probe.getBoundingClientRect().width}px`;
+        probe.remove();
+        const scroller = figure.querySelector(".table-scroll");
+        return { values: values.length, wrapped: values.filter((cell) => lines(cell) > 1).map((cell) => cell.textContent), over: scroller.scrollWidth - scroller.clientWidth };
+      });
+      assert.equal(values, 20);
+      assert.deepEqual(wrapped, [], `@${width}px`);
+      if (width === 390) assert.equal(over, 0, "five columns fit a phone");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // Seven columns scroll under the first one.
+    const wide = page.locator("#tbl-2 .table-scroll");
+    await wide.scrollIntoViewIfNeeded();
+    const cells = () => wide.evaluate((el) => [...el.querySelectorAll("tbody tr:first-child td")].slice(0, 2).map((td) => Math.round(td.getBoundingClientRect().left)));
+    const before = await cells();
+    await wide.evaluate((el) => (el.scrollLeft = 20));
+    const after = await cells();
+    assert.equal(after[0], before[0], "the first column stays");
+    assert.equal(after[1], before[1] - 20, "the second scrolls");
+    // Opaque, in the colour of whatever the table sits on.
+    const backgrounds = await wide.evaluate((el) => {
+      const of = (node) => getComputedStyle(node).backgroundColor;
+      const fold = document.querySelector(".prose").appendChild(document.createElement("details"));
+      fold.open = true;
+      const copy = fold.appendChild(el.cloneNode(true));
+      return { page: [of(el.querySelector("tbody td")), of(document.body)], fold: [of(copy.querySelector("tbody td")), of(fold)] };
+    });
+    assert.equal(backgrounds.page[0], backgrounds.page[1]);
+    assert.equal(backgrounds.fold[0], backgrounds.fold[1]);
+    await wide.focus();
+    assert.ok(await ringShows(page, wide), "the focus ring is drawn on both sides");
+    await page.context().close();
+
+    const { page: callout } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 } });
+    const [cell, box] = await callout.locator(".callout").evaluate((el) => {
+      el.querySelector(".callout-body").innerHTML = '<div class="table-scroll wide"><table><tr><td>1</td></tr></table></div>';
+      return [el.querySelector("td"), el].map((node) => getComputedStyle(node).backgroundColor);
+    });
+    assert.equal(cell, box);
+    await callout.context().close();
   });
 
   it("offers a citation to copy and the post's revision history", async () => {
@@ -795,16 +1308,202 @@ describe("fixture site in a browser", () => {
     await preview.waitFor({ state: "visible" });
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "hidden" });
+    // Back and forth between two numbers, faster than the box closes: it shows the one it ends on.
+    const back = await page.evaluate(() => {
+      const [first, second] = document.querySelectorAll("article .prose a[data-footnote-ref]");
+      for (const link of [first, second, first]) {
+        link.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        if (link === first && second.getAttribute("aria-describedby") === "fn-preview") return "both numbers claim the box";
+        link.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+      }
+      return document.getElementById("fn-preview").textContent;
+    });
+    assert.match(back, /한국어 라벨을 쓴 각주/);
     assert.deepEqual(problems, []);
     await page.context().close();
 
+    // On touch the same tap opens the sheet (next test), not this box.
     const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const tap = phone.locator(".prose a[data-footnote-ref]").nth(1);
+    const tap = phone.locator("article .prose a[data-footnote-ref]").nth(1);
     await tap.scrollIntoViewIfNeeded();
     await tap.tap();
-    await phone.waitForFunction(() => location.hash === "#user-content-fn-1");
+    await phone.locator("#ref-sheet:popover-open").waitFor();
     assert.equal(await phone.locator("#fn-preview:visible").count(), 0);
     await phone.context().close();
+  });
+
+  it("shows what a number points to at the bottom of a touch screen, and keeps the reader's place", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    await fontsLoaded(page);
+    const sheet = page.locator("#ref-sheet:popover-open");
+    const link = (href) => page.locator(`article .prose a[href="${href}"]`).first();
+    const place = () => page.evaluate(() => [Math.round(scrollY), location.hash]);
+    const duplicates = () =>
+      page.evaluate(() => {
+        const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+        return ids.filter((id, i) => ids.indexOf(id) !== i);
+      });
+    for (const [locator, name, content, go] of [
+      [link("#eq-3.14"), "식 (3.14)", ".katex-display .eq-body", "본문에서 보기"],
+      // One line of a numbered block shows the whole block.
+      [link("#eq-3.16"), "식 (3.16)", ".katex-display .eq-body", "본문에서 보기"],
+      [link("#fig-1"), "그림 1", "figure img", "본문에서 보기"],
+      [link("#tbl-2"), "표 2", "figure table", "본문에서 보기"],
+      // A Korean label, whose id is percent-encoded.
+      [page.locator("article .prose a[data-footnote-ref]").first(), "각주 1", "p", "각주 목록에서 보기"],
+    ]) {
+      await locator.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 200));
+      const before = await place();
+      await locator.tap();
+      await sheet.waitFor();
+      assert.equal(await sheet.getAttribute("aria-label"), name);
+      assert.equal(await sheet.locator(".ref-sheet-bar strong").innerText(), name);
+      assert.equal(await sheet.locator(".ref-sheet-bar a").innerText(), go);
+      assert.equal(await sheet.locator(content).first().isVisible(), true, `${name} shows its ${content}`);
+      assert.equal(await sheet.locator("[data-footnote-backref]").count(), 0);
+      assert.deepEqual(await duplicates(), [], name);
+      assert.deepEqual(await place(), before, `${name} leaves the page where it was`);
+      assert.equal(await page.evaluate(() => document.activeElement.id), "ref-sheet");
+      const box = await sheet.boundingBox();
+      assert.ok(Math.abs(box.y + box.height - 844) <= 1 && box.height <= 844 * 0.6 + 1, `${name}: ${JSON.stringify(box)}`);
+      // It stays while the reader scrolls, and a tap on the text closes it.
+      await page.evaluate(() => window.scrollBy(0, 100));
+      assert.equal(await sheet.isVisible(), true);
+      await page.touchscreen.tap(4, 90);
+      await sheet.waitFor({ state: "hidden" });
+      await page.waitForFunction((el) => document.activeElement === el, await locator.elementHandle());
+    }
+    // Not everyone can tap outside it: a screen reader has no "outside".
+    await link("#eq-3.14").tap();
+    await sheet.getByRole("button", { name: "닫기" }).tap();
+    await sheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("href") === "#eq-3.14");
+    // A finger's scroll is a gesture of its own, not a tap outside.
+    await link("#eq-3.14").tap();
+    await sheet.waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    const from = await page.evaluate(() => scrollY);
+    const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    for (let swipe = 0; swipe < 2; swipe++) {
+      await touch("touchStart", { x: 195, y: 460 });
+      for (let y = 420; y >= 140; y -= 40) await touch("touchMove", { x: 195, y });
+      await touch("touchEnd");
+    }
+    await page.waitForFunction((y) => scrollY > y + 500, from);
+    assert.equal(await sheet.isVisible(), true);
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
+    assert.deepEqual(violations.map((v) => `${v.id} ${v.nodes[0]?.target}`), []);
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("goes from the sheet to the formula itself, and Back returns to the line", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    await fontsLoaded(page);
+    const link = page.locator('article .prose a[href="#tbl-1"]');
+    await link.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 700));
+    const before = await page.evaluate(() => scrollY);
+    await link.tap();
+    const sheet = page.locator("#ref-sheet:popover-open");
+    await sheet.locator(".ref-sheet-bar a").tap();
+    await page.waitForFunction(() => location.hash === "#tbl-1");
+    await sheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => Math.abs(document.getElementById("tbl-1").getBoundingClientRect().top - 80) < 20);
+    await page.goBack();
+    await page.waitForFunction((y) => location.hash === "" && Math.abs(scrollY - y) <= 5, before);
+
+    // A link cut off inside a percent escape leads nowhere, but breaks nothing.
+    await link.evaluate((a) => (a.href = "#eq-%E0"));
+    await page.locator('article .prose a[href="#eq-%E0"]').tap();
+    assert.equal(await sheet.count(), 0);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("shows a distant formula, figure or table beside its number with a mouse", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 850 } });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
+    await fontsLoaded(page);
+    // Fake timers that only move by hand: "no card" is checked after the time one would take to show.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const card = page.locator("#fn-preview.ref-card");
+    const hover = async (locator, y) => {
+      await page.mouse.move(2, 400);
+      await page.clock.fastForward(1000);
+      await locator.evaluate((el, y) => window.scrollBy(0, el.getBoundingClientRect().top - y), y);
+      await locator.hover();
+      await page.clock.fastForward(1000);
+    };
+    const link = (href) => page.locator(`article .prose a[href="${href}"]`).first();
+    // Far from its target: a copy of the link stands in for a later mention.
+    await link("#eq-3.14").evaluate((el) => document.querySelector(".prose").firstElementChild.append(" ", el.cloneNode(true)));
+    for (const [href, y, content] of [["#eq-3.14", 300, ".katex-display"], ["#tbl-2", 700, "figure table"], ["#fig-1", 700, "figure img"]]) {
+      await hover(link(href), y);
+      await card.waitFor();
+      assert.equal(await card.locator(content).isVisible(), true);
+      assert.equal(await card.locator("[id]").count(), 0);
+      assert.equal(await link(href).getAttribute("aria-describedby"), "fn-preview");
+      const box = await card.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 1360 && box.y >= 64 && box.y + box.height <= 850, `${href}: ${JSON.stringify(box)}`);
+    }
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    // The formula right above this line is on screen already.
+    await hover(page.locator('article .prose a[href="#eq-3.14"]').nth(1), 500);
+    assert.equal(await page.locator("#eq-3\\.14").evaluate((el) => el.getBoundingClientRect().top > 64), true);
+    assert.equal(await card.isVisible(), false);
+    // Nor does a pointer that only crosses the link open one.
+    await hover(link("#fig-1"), 700);
+    await card.waitFor();
+    await page.keyboard.press("Escape");
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    await link("#fig-1").hover();
+    await page.clock.fastForward(50);
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    assert.equal(await card.isVisible(), false);
+    // A click still goes there.
+    await hover(link("#eq-3.14"), 300);
+    await card.waitFor();
+    await link("#eq-3.14").click();
+    await page.waitForFunction(() => location.hash === "#eq-3.14");
+    assert.equal(await card.isVisible(), false);
+    await page.mouse.move(2, 400);
+    await page.clock.fastForward(1000);
+    assert.equal(await page.locator('[aria-describedby="fn-preview"]').count(), 0);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+
+    // A figure the reader hasn't reached yet loads in the card, which grows then.
+    const { page: slow } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 520 }, reducedMotion: "reduce" });
+    let send;
+    const held = new Promise((resolve) => (send = resolve));
+    await slow.route("**/og/index.png?slow", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const early = slow.locator('article .prose a[href="#fig-1"]').first();
+    await slow.evaluate(() => {
+      document.querySelector("#fig-1 img").src += "?slow";
+      document.querySelector(".prose p").append(" ", document.querySelector('.prose a[href="#fig-1"]').cloneNode(true));
+    });
+    await early.hover();
+    const grown = slow.locator("#fn-preview.ref-card");
+    await grown.waitFor();
+    // The caption alone fits below the link; the figure doesn't.
+    const [caption, at] = [await grown.boundingBox(), await early.boundingBox()];
+    assert.ok(caption.y > at.y && caption.height < 100, JSON.stringify(caption));
+    send();
+    await slow.waitForFunction(() => {
+      const box = document.getElementById("fn-preview").getBoundingClientRect();
+      return box.height > 150 && box.top >= 64 && box.bottom <= innerHeight;
+    });
+    await slow.context().close();
   });
 
   it("does not open the footnote preview when the mouse follows a back link", async () => {
@@ -951,16 +1650,40 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("shows a back-to-top button on long posts that returns to the title", async () => {
+  it("shows a back-to-top button that returns to the title, on a phone only while scrolling up", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 700 }, isMobile: true });
+    await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     const button = page.locator("#to-top");
+    /** Scrolls, and waits until the button has had its say. */
+    const scroll = (by) => page.evaluate((by) => new Promise((resolve) => {
+      window.addEventListener("scroll", () => requestAnimationFrame(() => requestAnimationFrame(resolve)), { once: true });
+      window.scrollBy(0, by);
+    }), by);
     assert.equal(await button.isVisible(), false);
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await scroll(1000);
+    await scroll(1000);
+    assert.equal(await button.isVisible(), false, "it would cover the text the reader goes on to");
+    await scroll(-4);
+    assert.equal(await button.isVisible(), false, "a jitter is not a change of direction");
+    await scroll(-4);
     await button.waitFor({ state: "visible" });
+    await scroll(300);
+    assert.equal(await button.isVisible(), false);
+    await scroll(-100);
+    await button.focus();
+    await scroll(300);
+    assert.equal(await button.isVisible(), true, "it stays while it has the focus");
     await button.click();
     await page.waitForFunction(() => window.scrollY < 10);
+    assert.equal(await button.isVisible(), false);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "post-article-title");
     await page.context().close();
+
+    // Beside the text of a wide window there is room for it.
+    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 } });
+    await wide.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await wide.locator("#to-top").waitFor({ state: "visible" });
+    await wide.context().close();
   });
 
   it("navigates between posts with the client router and keeps scripts alive", async () => {

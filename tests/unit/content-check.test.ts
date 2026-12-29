@@ -359,6 +359,31 @@ describe("checkContent: number links", () => {
   });
 });
 
+describe("checkContent: numbered tables", () => {
+  const table = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+
+  it("accepts a link to a table's number, however its caption is written", async () => {
+    for (const mdx of [true, false]) {
+      for (const caption of ["표 2. 물성\n", "**표 2.** 물성\n\n", "표 2: 물성\n\n"]) {
+        assert.deepEqual(await rules(`${caption}${table}\n\n[표 2](#tbl-2)`, mdx), [], `${caption} in ${mdx ? ".mdx" : ".md"}`);
+        assert.ok((await inspectContent(`${caption}${table}`, { mdx })).ids?.has("tbl-2"));
+      }
+    }
+  });
+
+  it("reads past HTML around the number, as the build does", async () => {
+    assert.deepEqual(await rules(`<b>표 2.</b> 물성\n\n${table}\n\n[표 2](#tbl-2)`, false), []);
+  });
+
+  it("reports a number used twice, and a link to one that isn't there", async () => {
+    const twice = await checkContent(`표 1. 가\n\n${table}\n\n표 1. 나\n\n${table}`);
+    assert.deepEqual(twice.map((f) => `${f.severity}:${f.rule}:${f.line}`), ["error:anchor:9"]);
+    assert.match(twice[0]?.message ?? "", /표 번호 1 #tbl-1가 두 번/);
+    const [missing] = await checkContent(`표 1에서 보듯\n\n${table}\n\n[표 1](#tbl-1)`);
+    assert.match(missing?.message ?? "", /표 바로 윗줄에 "표 N\. 설명" 문단이 있어야 합니다/);
+  });
+});
+
 describe("stray dollar signs", () => {
   const strays = async (body: string) =>
     (await checkContent(body)).filter((f) => f.rule === "stray-dollar");

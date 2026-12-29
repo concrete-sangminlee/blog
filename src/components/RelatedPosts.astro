@@ -1,4 +1,5 @@
 ---
+import SectionHeader from "@/components/SectionHeader.astro";
 import { href } from "@/utils/paths";
 import { formatDateShort, toSiteIso } from "@/lib/dates";
 import type { BlogPost } from "@/utils/posts";
@@ -12,7 +13,7 @@ const { posts } = Astro.props;
 
 {posts.length > 0 && (
   <section class="related mt-16" aria-labelledby="related-heading">
-    <h2 id="related-heading" class="related-title">관련 글</h2>
+    <SectionHeader headingId="related-heading" title="관련 글" />
     <ul class="related-list">
       {posts.map((post) => (
         <li>
@@ -29,15 +30,6 @@ const { posts } = Astro.props;
 )}
 
 <style>
-  .related-title {
-    margin: 0 0 1rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
-  }
-
   .related-list {
     list-style: none;
     margin: 0;
@@ -50,7 +42,7 @@ const { posts } = Astro.props;
     align-items: baseline;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.9rem 0.25rem;
+    padding: 0.9rem 0;
     border-bottom: 1px solid var(--border);
     color: var(--text-primary);
     transition: color 0.2s ease;
@@ -64,14 +56,14 @@ const { posts } = Astro.props;
     /* Lets a long unbroken word wrap instead of pushing the date out. */
     min-width: 0;
     font-family: var(--font-heading);
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.4;
   }
 
   .related-date {
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 </style>

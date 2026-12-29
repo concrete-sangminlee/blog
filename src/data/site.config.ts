@@ -35,8 +35,15 @@ export const AUTHOR = {
   id: "https://concrete-sangminlee.github.io/#person",
   name: "Sang Min Lee",
   alternateName: "이상민",
+  affiliation: "서울대학교 협동과정 인공지능전공 박사과정",
   url: SOCIAL.homepage,
   sameAs: [SOCIAL.scholar, SOCIAL.orcid, SOCIAL.github],
+} as const;
+
+/** The top of the home page; the site's social card says the same. */
+export const HOME = {
+  title: "구조공학과 인공지능의 기록",
+  description: `${AUTHOR.affiliation} ${AUTHOR.alternateName}이 씁니다.`,
 } as const;
 
 /**

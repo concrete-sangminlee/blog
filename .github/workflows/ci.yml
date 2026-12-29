@@ -34,10 +34,10 @@ jobs:
 
       - run: npm ci
 
-      # Social-card fonts are fetched from jsDelivr and SHA-256-verified at
-      # build time (src/utils/og-fonts.ts). Restored after `npm ci`, which
-      # wipes node_modules.
-      - name: Restore social-card fonts
+      # The fonts for social cards and headings are fetched from jsDelivr and
+      # SHA-256-verified at build time (src/utils/og-fonts.ts). Restored after
+      # `npm ci`, which wipes node_modules.
+      - name: Restore build fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/og-fonts

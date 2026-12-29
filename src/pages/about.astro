@@ -12,26 +12,71 @@ const profile = {
 };
 ---
 
-<BaseLayout title="소개" description="서울대학교 협동과정 인공지능전공 박사과정 이상민의 연락처." schema={[profile]}>
-  <section class="max-w-2xl" aria-labelledby="about-heading">
-    <PageIntro
-      headingId="about-heading"
-      title="소개"
-      description="서울대학교 협동과정 인공지능전공 박사과정 이상민"
-    />
+<BaseLayout title="소개" description={`${AUTHOR.affiliation} ${AUTHOR.alternateName}의 연락처.`} schema={[profile]}>
+  <PageIntro title={AUTHOR.alternateName} latin={AUTHOR.name} description={AUTHOR.affiliation} />
 
-    <div class="prose">
-      <h2>연락</h2>
-      <p>
-        홈페이지: <a href={SOCIAL.homepage} rel="me">concrete-sangminlee.github.io</a><br />
-        GitHub: <a href={SOCIAL.github} target="_blank" rel="noopener noreferrer me">@concrete-sangminlee<span class="sr-only"> (GitHub, 새 탭에서 열림)</span></a><br />
-        이메일: <a href={SOCIAL.email} rel="me">201612445@snu.ac.kr</a>
-      </p>
-      <h2>연구</h2>
-      <p>
-        <a href={SOCIAL.scholar} rel="me">Google Scholar</a> ·
-        <a href={SOCIAL.orcid} rel="me">ORCID</a>
-      </p>
-    </div>
-  </section>
+  <dl class="profile">
+    <div><dt>홈페이지</dt><dd><a href={SOCIAL.homepage} rel="me">{new URL(SOCIAL.homepage).host}</a></dd></div>
+    <div><dt>이메일</dt><dd><a href={SOCIAL.email} rel="me">{SOCIAL.email.replace("mailto:", "")}</a></dd></div>
+    <div><dt>연구</dt><dd><a href={SOCIAL.scholar} rel="me">Google Scholar</a></dd></div>
+    <div><dt>ORCID</dt><dd><a href={SOCIAL.orcid} rel="me">{SOCIAL.orcid.split("/").at(-1)}</a></dd></div>
+    <div><dt>GitHub</dt><dd><a href={SOCIAL.github} target="_blank" rel="noopener noreferrer me">@concrete-sangminlee<span class="sr-only"> (GitHub, 새 탭에서 열림)</span></a></dd></div>
+  </dl>
 </BaseLayout>
+
+<style>
+  .profile {
+    max-width: 45rem;
+    margin: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .profile div {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+    border-top: 1px solid var(--border);
+  }
+
+  @media (width >= 40rem) {
+    .profile div {
+      grid-template-columns: 7rem minmax(0, 1fr);
+    }
+  }
+
+  .profile dt {
+    font-size: 0.875rem;
+    color: var(--text-muted);
+  }
+
+  .profile dd {
+    margin: 0;
+  }
+
+  .profile a {
+    display: block;
+    padding: 0.875rem 0;
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: var(--text-muted);
+    text-underline-offset: 0.3em;
+  }
+
+  .profile a:hover {
+    color: var(--accent);
+    text-decoration-color: currentColor;
+  }
+
+  /* Too narrow for the addresses beside their labels. */
+  @media (width < 22.5rem) {
+    .profile div {
+      grid-template-columns: minmax(0, 1fr);
+      padding-block: 0.75rem 0.375rem;
+    }
+
+    .profile a {
+      padding-block: 0.25rem 0.5rem;
+    }
+  }
+</style>

@@ -1,6 +1,7 @@
 ---
 import BaseLayout from "@/layouts/BaseLayout.astro";
 import PageIntro from "@/components/PageIntro.astro";
+import SectionHeader from "@/components/SectionHeader.astro";
 import { href } from "@/utils/paths";
 import { formatDateShort, toSiteIso } from "@/lib/dates";
 import { getAllPosts } from "@/utils/posts";
@@ -19,30 +20,24 @@ const index = JSON.stringify([
 ---
 
 <BaseLayout title="404 · 페이지를 찾을 수 없습니다" description="페이지를 찾을 수 없습니다" noIndex>
-  <section class="error-page" aria-labelledby="error-heading">
+  <section aria-labelledby="error-heading">
     <PageIntro
       headingId="error-heading"
       eyebrow="404"
       title="페이지를 찾을 수 없습니다"
-      description="찾으시는 페이지가 존재하지 않거나 이동되었습니다."
-      centered
+      description="주소가 바뀌었거나 없는 페이지입니다."
     />
 
     <p id="did-you-mean" class="did-you-mean" hidden></p>
 
-    <nav class="mt-8 flex flex-wrap items-center justify-center gap-3" aria-label="복구 링크">
-      <a href={href("/")} class="btn-accent">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 12H5M12 19l-7-7 7-7"/>
-        </svg>
-        홈
-      </a>
-      <a href={href("/posts/")} class="btn-ghost">전체 글</a>
+    <nav class="link-row" aria-label="복구 링크">
+      <a href={href("/")}>홈으로</a>
+      <a href={href("/posts/")}>전체 글</a>
     </nav>
 
     {recent.length > 0 && (
       <section class="recent" aria-labelledby="recent-heading">
-        <h2 id="recent-heading" class="recent-title">최근 글</h2>
+        <SectionHeader headingId="recent-heading" title="최근 글" />
         <ul>
           {recent.map((post) => (
             <li>
@@ -59,24 +54,10 @@ const index = JSON.stringify([
 </BaseLayout>
 
 <style>
-  .error-page {
-    min-height: 60vh;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-
-  /* Vertically centred already; the shared intro offset would push it
-     below the middle. */
-  .error-page :global(.page-intro) {
-    padding-top: 0;
-  }
-
   .did-you-mean {
-    margin: 0 auto;
-    max-width: 36rem;
+    margin: 0 0 1rem;
+    max-width: 45rem;
     padding: 0.85rem 1.1rem;
-    text-align: center;
     color: var(--text-secondary);
     border: 1px solid var(--border-hover);
     border-radius: 0.5rem;
@@ -91,17 +72,8 @@ const index = JSON.stringify([
 
   .recent {
     width: 100%;
-    max-width: 36rem;
-    margin: 3.5rem auto 0;
-  }
-
-  .recent-title {
-    margin-bottom: 0.75rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    color: var(--text-muted);
+    max-width: 45rem;
+    margin: 3.5rem 0 0;
   }
 
   .recent ul {
@@ -116,7 +88,7 @@ const index = JSON.stringify([
     align-items: baseline;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.8rem 0.25rem;
+    padding: 0.8rem 0;
     border-bottom: 1px solid var(--border);
   }
 
@@ -124,7 +96,7 @@ const index = JSON.stringify([
     /* Lets a long unbroken word wrap instead of pushing the date out. */
     min-width: 0;
     font-family: var(--font-heading);
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -134,8 +106,8 @@ const index = JSON.stringify([
 
   .recent time {
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 </style>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { base64ToUtf8, utf8ToBase64 } from "../../src/lib/encoding.ts";
 import { formatDateLong, formatDateShort } from "../../src/lib/dates.ts";
+import { homeLists } from "../../src/lib/home-lists.ts";
 import { getReadingMinutes } from "../../src/lib/reading-time.ts";
 
 describe("encoding", () => {
@@ -34,6 +35,29 @@ describe("dates", () => {
     const date = new Date("2026-03-01T16:30:00Z");
     assert.equal(formatDateLong(date), "2026년 3월 2일");
     assert.equal(formatDateShort(date), "2026년 3월 2일");
+  });
+});
+
+describe("homeLists", () => {
+  const posts = (count: number, featured: readonly number[] = []) =>
+    Array.from({ length: count }, (_, i) => ({ id: String(i), data: { featured: featured.includes(i) } }));
+  const ids = (list: readonly { id: string }[]) => list.map(({ id }) => Number(id));
+
+  it("lists every post of a short blog, and says so", () => {
+    const { featured, recent, more } = homeLists(posts(4, [2]));
+    assert.deepEqual([ids(featured), ids(recent), more], [[2], [0, 1, 3], false]);
+    assert.equal(homeLists(posts(9, [0])).more, false, "1 + 8 posts still fit");
+    assert.equal(homeLists([]).more, false);
+  });
+
+  it("points to the full list once a post is left out", () => {
+    assert.equal(homeLists(posts(9)).more, true);
+    assert.equal(homeLists(posts(10, [0])).more, true);
+  });
+
+  it("puts a fourth featured post among the recent ones", () => {
+    const { featured, recent } = homeLists(posts(6, [0, 1, 3, 5]));
+    assert.deepEqual([ids(featured), ids(recent)], [[0, 1, 3], [2, 4, 5]]);
   });
 });
 

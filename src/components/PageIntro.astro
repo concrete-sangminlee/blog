@@ -1,18 +1,18 @@
 ---
 interface Props {
   title: string;
-  description?: string;
+  description?: string | undefined;
   eyebrow?: string;
   headingId?: string;
-  centered?: boolean;
+  /** The title again in Latin script, set smaller beside it. */
+  latin?: string;
 }
 
-const { title, description, eyebrow, headingId, centered = false } = Astro.props;
+const { title, description, eyebrow, headingId, latin } = Astro.props;
 ---
 
-<div class:list={["page-intro", { "page-intro-centered": centered }]}>
+<div class="page-intro">
   {eyebrow && <p class="page-eyebrow">{eyebrow}</p>}
-  <h1 id={headingId} class="page-title">{title}</h1>
+  <h1 id={headingId} class="page-title">{title}{latin && <> <span lang="en">{latin}</span></>}</h1>
   {description && <p class="page-description">{description}</p>}
-  <div class="accent-line page-intro-line" aria-hidden="true"></div>
 </div>

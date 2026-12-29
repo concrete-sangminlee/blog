@@ -2,7 +2,7 @@
 import type { BlogPost } from "@/utils/posts";
 import { href } from "@/utils/paths";
 import { formatDateShort, toSiteIso } from "@/lib/dates";
-import { getPostThumbnail, SOCIAL_IMAGE_WIDTH, SOCIAL_IMAGE_HEIGHT } from "@/utils/social-image";
+import { SOCIAL_IMAGE_WIDTH, SOCIAL_IMAGE_HEIGHT } from "@/lib/social-card";
 
 interface Props {
   post: BlogPost;
@@ -11,246 +11,168 @@ interface Props {
   headingLevel?: 2 | 3;
   /**
    * Morph the title into the post's heading on navigation. Each name costs
-   * a ~2.4 KB style block in the page head, so long lists name only their
-   * first cards (200 posts made /posts/ 720 KB, two thirds of it these).
+   * a ~2.4 KB style block in the page head, so a long list must not name
+   * every card (200 posts made /posts/ 720 KB, two thirds of it these).
    */
   morph?: boolean;
+  /** Off inside a section already headed "추천 글". */
+  showFeatured?: boolean;
 }
 
-const { post, index = 0, headingLevel = 3, morph = true } = Astro.props;
-// Cards in the first screen render at once: one fading in from opacity 0
-// becomes the page's Largest Contentful Paint late (on phones, without the
-// thumbnail, the second card's description is the largest text).
-const STATIC_CARDS = 3;
-const { title, description, pubDate, tags, featured, draft } = post.data;
-const imageUrl = getPostThumbnail(post);
-// The generated card repeats the title and description below it; on a
-// phone it would shrink to unreadable 5-7px text, so it is desktop-only.
-const generatedThumb = !post.data.image;
+const { post, index = 0, headingLevel = 3, morph = true, showFeatured = true } = Astro.props;
+const { title, description, pubDate, tags, featured, draft, image } = post.data;
 const Heading = headingLevel === 2 ? "h2" : "h3";
-
 const postHref = href(`/${post.id}/`);
-const truncatedDesc =
-  description.length > 150 ? description.slice(0, 150) + "…" : description;
 ---
 
-<article
-  class:list={["post-card", { "post-card-static": index < STATIC_CARDS }]}
-  style={index >= STATIC_CARDS ? `animation-delay: ${Math.min(index, 6) * 80}ms;` : undefined}
->
-  {/* Prefetch on hover, not when scrolled into view: skimming a long list
-      would otherwise download every post and thumbnail. */}
-  <a href={postHref} class="post-card-link" data-astro-prefetch="hover">
-    <div class="post-card-inner">
-      <div class:list={["post-card-media", { "post-card-media-generated": generatedThumb }]}>
-        {/* Lazy for generated cards: a lazy image inside display:none is
-            never fetched, so phones don't download what they hide. */}
-        <img
-          src={imageUrl}
-          alt=""
-          loading={index === 0 && !generatedThumb ? "eager" : "lazy"}
-          decoding="async"
-          fetchpriority={index === 0 ? "high" : "auto"}
-          width={SOCIAL_IMAGE_WIDTH}
-          height={SOCIAL_IMAGE_HEIGHT}
-          aria-hidden="true"
-        />
-      </div>
-
-      <div class="post-card-body">
-        <div class="post-card-meta">
-          <time datetime={toSiteIso(pubDate)}>{formatDateShort(pubDate)}</time>
-          {featured && <span class="featured-badge">추천</span>}
-          {draft && <span class="draft-badge">초안</span>}
-        </div>
-
-        {/* The directive must be absent, not undefined: Astro gives an
-            unnamed transition:name an automatic name (and a style block). */}
-        {morph ? (
-          <Heading class="post-card-title" transition:name={`post-title-${post.id}`}>{title}</Heading>
-        ) : (
-          <Heading class="post-card-title">{title}</Heading>
-        )}
-
-        <p class="post-card-desc">{truncatedDesc}</p>
-
-        {tags.length > 0 && (
-          <div class="post-card-tags">
-            {tags.map((tag) => (
-              <span class="tag-pill">{tag}</span>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  </a>
+<article class="post-card">
+  <div class="post-card-meta">
+    <time datetime={toSiteIso(pubDate)}>{formatDateShort(pubDate)}</time>
+    {tags.length > 0 && <span class="post-card-tags">{tags.join(", ")}</span>}
+    {showFeatured && featured && <span class="featured-badge">추천</span>}
+    {draft && <span class="draft-badge">초안</span>}
+    {image && (
+      <img
+        class="post-card-media"
+        src={image.url}
+        alt=""
+        loading={index === 0 ? "eager" : "lazy"}
+        decoding="async"
+        width={SOCIAL_IMAGE_WIDTH}
+        height={SOCIAL_IMAGE_HEIGHT}
+      />
+    )}
+  </div>
+  <div class="post-card-body">
+    {/* The directive must be absent, not undefined: Astro gives an
+        unnamed transition:name an automatic name (and a style block).
+        Prefetch on hover, not when scrolled into view: skimming a long
+        list would otherwise download every post. */}
+    {morph ? (
+      <Heading class="post-card-title" transition:name={`post-title-${post.id}`}><a href={postHref} data-astro-prefetch="hover">{title}</a></Heading>
+    ) : (
+      <Heading class="post-card-title"><a href={postHref} data-astro-prefetch="hover">{title}</a></Heading>
+    )}
+    <p class="post-card-desc">{description}</p>
+  </div>
 </article>
 
 <style>
+  /* The post page's grid: the text column, then the margin column that
+     holds the table of contents there. */
   .post-card {
-    animation: fadeIn 0.5s ease backwards;
-  }
-
-  /* First-screen cards are the Largest Contentful Paint candidates:
-     fading them in from opacity 0 delayed LCP, so they render at once. */
-  .post-card-static {
-    animation: none;
-  }
-
-  @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  /* The negative margin pulls the hover surface outward so the card's
-     text lines up with the page title and section headers. */
-  .post-card-link {
-    display: block;
-    margin-inline: -1.5rem;
-    text-decoration: none;
-    color: inherit;
-    padding: 1.5rem;
-    border-radius: 8px;
-    border: 1px solid transparent;
     position: relative;
-    transition: background-color 0.25s ease, border-color 0.25s ease;
-  }
-
-  .post-card-link:hover {
-    background: var(--bg-surface);
-    border-color: var(--border);
-    color: inherit;
-  }
-
-  .post-card-link:hover .post-card-title {
-    color: var(--accent);
-  }
-
-  .post-card-inner,
-  .post-card-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .post-card-media {
-    aspect-ratio: 1200 / 630;
-    width: 100%;
-    overflow: hidden;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--bg-surface-hover);
-    margin-bottom: 0.65rem;
-  }
-
-  @media (max-width: 639.98px) {
-    .post-card-media-generated {
-      display: none;
-    }
-  }
-
-  /* Thumbnail beside the text: a list shows several posts per screen
-     instead of one full-width card each. */
-  @media (min-width: 640px) {
-    .post-card-inner {
-      display: grid;
-      grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
-      gap: 1.75rem;
-      align-items: start;
-    }
-
-    .post-card-media {
-      margin-bottom: 0;
-    }
-  }
-
-  @media (min-width: 1024px) {
-    .post-card-inner {
-      grid-template-columns: minmax(0, 16rem) minmax(0, 1fr);
-    }
-  }
-
-  .post-card-media img {
-    width: 100%;
-    height: 100%;
-    display: block;
-    object-fit: cover;
+    display: grid;
+    /* Not the default auto column, which grows to fit the longest unbroken
+       word (an identifier in a title) and widens the page. */
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.5rem;
+    padding: 1.625rem 0 1.75rem;
+    border-top: 1px solid var(--border);
   }
 
   .post-card-meta {
     display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    font-size: 0.8rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.6;
     color: var(--text-muted);
-    font-family: var(--font-mono);
-    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
   }
 
-  .featured-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.1rem 0.5rem;
-    font-size: 0.7rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--accent);
-    background: var(--accent-subtle);
-    border: 1px solid rgba(232, 168, 73, 0.15);
-    border-radius: 9999px;
-    font-family: var(--font-body);
+  .post-card-media {
+    flex-basis: 100%;
+    order: -1;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1200 / 630;
+    object-fit: cover;
+    margin-bottom: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
   }
 
-  /* Only ever visible in `astro dev`: production builds drop drafts. */
-  .draft-badge {
-    padding: 0.1rem 0.5rem;
-    font-size: 0.65rem;
-    font-weight: 600;
-    color: #f87171;
-    border: 1px solid rgba(248, 113, 113, 0.3);
-    border-radius: 9999px;
-    font-family: var(--font-body);
+  @media (width >= 64rem) {
+    .post-card {
+      grid-template-columns: minmax(0, 45rem) 14rem;
+      column-gap: 3rem;
+    }
+
+    .post-card-body {
+      grid-area: 1 / 1;
+    }
+
+    .post-card-meta {
+      grid-area: 1 / 2;
+      flex-direction: column;
+      /* The date sits on the title's baseline. */
+      padding-top: 0.5625rem;
+    }
+
+    .post-card-media {
+      flex-basis: auto;
+      order: 1;
+      margin: 0.75rem 0 0;
+    }
   }
 
   .post-card-title {
-    font-family: var(--font-heading);
-    font-size: 1.3rem;
-    font-weight: 700;
-    line-height: 1.35;
-    letter-spacing: -0.015em;
-    color: var(--text-primary);
     margin: 0;
-    transition: color 0.25s ease;
+    font-family: var(--font-heading);
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.03em;
     text-wrap: balance;
   }
 
+  @media (width >= 40rem) {
+    .post-card-title {
+      font-size: 1.5625rem;
+    }
+  }
+
+  .post-card-title a {
+    color: var(--text-primary);
+  }
+
+  /* The whole row opens the post; the link's name stays the title. */
+  .post-card-title a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .post-card:hover .post-card-title a {
+    color: var(--accent);
+  }
+
+  /* So the focus ring goes around the row, with room beside the text. */
+  .post-card-title a:focus-visible {
+    outline: none;
+  }
+
+  .post-card-title a:focus-visible::after {
+    inset-inline: -0.75rem;
+    outline: 2px solid var(--accent);
+  }
+
   .post-card-desc {
-    font-size: 0.9rem;
-    line-height: 1.6;
+    max-width: 40rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.9375rem;
+    line-height: 1.75;
     color: var(--text-secondary);
-    margin: 0;
     text-wrap: pretty;
   }
 
-  .post-card-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-    margin-top: 0.25rem;
+  .featured-badge {
+    color: var(--accent);
   }
 
-  .tag-pill {
-    display: inline-block;
-    padding: 0.1rem 0.55rem;
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    border: 1px solid var(--border);
-    border-radius: 9999px;
-    transition: all 0.2s ease;
-  }
-
-  .post-card-link:hover .tag-pill {
-    border-color: var(--border-hover);
-    color: var(--text-secondary);
+  .draft-badge {
+    color: #f87171;
   }
 </style>

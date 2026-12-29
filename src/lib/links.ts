@@ -1,5 +1,8 @@
 import { SITE } from "../data/site.config.ts";
+import { decoded } from "./decoded.ts";
 import { maskCode, type Finding } from "./post-rules.ts";
+
+export { decoded };
 
 /**
  * Every external http(s) URL a post body links to or embeds: Markdown links
@@ -30,7 +33,7 @@ export function extractExternalLinks(body: string, lineOffset = 0): { url: strin
   return [...seen].map(([url, line]) => ({ url, line }));
 }
 
-/** Ids the page around a post uses (layouts and components, checked by links.test.ts). */
+/** Ids the page around a post uses (layouts, components and scripts, checked by links.test.ts). */
 export const PAGE_IDS: ReadonlySet<string> = new Set([
   "cite-bibtex",
   "cite-heading",
@@ -39,14 +42,12 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "comments-status",
   "copy-toast",
   "disqus_thread",
+  "fn-preview",
   "image-zoom",
   "main-content",
-  "menu-icon-close",
-  "menu-icon-open",
-  "mobile-menu-btn",
-  "mobile-nav",
   "post-article-title",
   "post-comments-heading",
+  "ref-sheet",
   "related-heading",
   "scroll-progress",
   "site-header",
@@ -134,7 +135,7 @@ export function checkSiteLinks(links: readonly SiteLink[], site: SiteContents): 
   for (const { path, hash, line } of links) {
     if (["", "about/", "posts/", "admin/"].includes(path)) continue;
     if (!path.endsWith("/")) {
-      const card = /^og\/(.+)\.(?:png|webp)$/.exec(path)?.[1];
+      const card = /^og\/(.+)\.png$/.exec(path)?.[1];
       const generated = /^(?:404\.html|index\.html|version\.json|sitemap-(?:index|0)\.xml|og\/index\.png)$/.test(path) || (card && site.posts.has(card));
       if (!generated && site.hasFile && !site.hasFile(path)) {
         add(line, `${SITE.base}/${path} 파일이 없습니다. public/${path}에 파일을 넣거나 주소를 고치세요`);
@@ -155,12 +156,4 @@ export function checkSiteLinks(links: readonly SiteLink[], site: SiteContents): 
 /** Browsers try a fragment as written, then percent-decoded. */
 export function hasFragment(ids: ReadonlySet<string>, fragment: string): boolean {
   return ids.has(fragment) || ids.has(decoded(fragment)) || PAGE_IDS.has(decoded(fragment));
-}
-
-export function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }

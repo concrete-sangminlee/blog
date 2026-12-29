@@ -5,7 +5,7 @@ import type { BlogPost } from "@/utils/posts";
 
 export function cardOptionsFor(post: BlogPost): SocialCardOptions {
   return {
-    eyebrow: SITE.title,
+    site: SITE.title,
     title: post.data.title,
     description: post.data.description,
     tags: post.data.tags,

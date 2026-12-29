@@ -36,10 +36,6 @@ export function getAllPosts(): Promise<readonly BlogPost[]> {
   return posts;
 }
 
-export async function getFeaturedPosts(): Promise<readonly BlogPost[]> {
-  return (await getAllPosts()).filter((post) => post.data.featured);
-}
-
 /**
  * Posts that share the most tags with `post`, ties broken by recency.
  * Posts with no shared tag are never suggested.
