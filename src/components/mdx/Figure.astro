@@ -1,5 +1,6 @@
 ---
-import { figureId } from "@/lib/anchors";
+import { captionNumber, figureId } from "@/lib/anchors";
+import { particleParts } from "@/lib/markdown/rehype-prose";
 import { localImageSize } from "@/utils/local-image-size";
 
 /**
@@ -9,7 +10,8 @@ import { localImageSize } from "@/utils/local-image-size";
  *
  * `src` is used as-is, so root-relative paths must include the /blog base
  * (the audit flags ones that don't). A caption that starts with its
- * number ("그림 2. …") gives the figure an id (`fig-2`) to link to.
+ * number ("그림 2. …") gives the figure an id (`fig-2`) to link to. Text
+ * between the tags follows the caption, for one with math or links in it.
  */
 interface Props {
   src: string;
@@ -25,11 +27,13 @@ const { src, alt, caption } = Astro.props;
 const size = Astro.props.width && Astro.props.height ? null : await localImageSize(src, import.meta.env.BASE_URL);
 const width = Astro.props.width ?? size?.width;
 const height = Astro.props.height ?? size?.height;
+const number = captionNumber(caption);
+const text = particleParts((caption ?? "").slice(number.length));
 ---
 
 <figure id={figureId(caption) ?? undefined}>
   <img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
   {(caption || Astro.slots.has("default")) && (
-    <figcaption>{caption}<slot /></figcaption>
+    <figcaption>{number && <span class="caption-number">{number}</span>}{text.map((part) => (part.glue ? <span class="glue">{part.text}</span> : part.text))}{caption && Astro.slots.has("default") && " "}<slot /></figcaption>
   )}
 </figure>

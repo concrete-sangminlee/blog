@@ -156,7 +156,8 @@ const readingMinutes = getReadingMinutes(body);
       <button class="image-zoom-close" aria-label="닫기">×</button>
     </form>
     <img alt="" />
-    <p class="image-zoom-caption"></p>
+    <div class="image-zoom-caption"></div>
+    <a class="image-zoom-file" data-astro-reload>원본 크기로 열기</a>
   </dialog>
 </BaseLayout>
 
@@ -217,6 +218,7 @@ const readingMinutes = getReadingMinutes(body);
 </style>
 
 <script>
+  import { copyOf } from "@/scripts/copy";
   import "@/scripts/formulas";
 
   // Clicking a section's "#" permalink still jumps to it, and also copies
@@ -239,26 +241,49 @@ const readingMinutes = getReadingMinutes(body);
     el.dataset["timer"] = String(window.setTimeout(() => el?.classList.remove("show"), 1800));
   }
 
-  // Figures that the column shrinks (a wide diagram, a plot) open at full
-  // size on click; Escape, the × button or a click anywhere closes them.
-  // Images that already show at their own size aren't zoomable.
+  // Figures that the column shrinks (a wide diagram, a plot) open as large
+  // as the window allows on click; Escape, the × button or a click anywhere
+  // closes them. Images that already show at their own size aren't zoomable.
+  function fileSize(img: HTMLImageElement): { w: number; h: number } {
+    const [w, h] = [Number(img.getAttribute("width")), Number(img.getAttribute("height"))];
+    // An SVG with only a viewBox counts as 300×150; the build has read its
+    // real proportions into the attributes.
+    if (/\.svg(?:[?#]|$)|^data:image\/svg/i.test(img.src) && h && w > img.naturalWidth) return { w, h };
+    return { w: img.naturalWidth, h: img.naturalHeight };
+  }
   function zoomable(img: HTMLImageElement): boolean {
-    return !img.closest("a") && img.complete && img.naturalWidth > img.clientWidth * 1.15;
+    return !img.closest("a") && img.complete && fileSize(img).w > img.clientWidth * 1.15;
   }
   function openZoom(img: HTMLImageElement) {
     const dialog = document.getElementById("image-zoom") as HTMLDialogElement | null;
-    if (!dialog) return;
-    const big = dialog.querySelector("img");
-    const caption = dialog.querySelector(".image-zoom-caption");
-    if (!big || !caption) return;
+    const big = dialog?.querySelector("img");
+    const caption = dialog?.querySelector(".image-zoom-caption");
+    if (!dialog || !big || !caption) return;
+    const { w, h } = fileSize(img);
     big.src = img.currentSrc || img.src;
     big.alt = img.alt;
-    caption.textContent = img.closest("figure")?.querySelector("figcaption")?.textContent?.trim() || img.alt;
+    dialog.style.setProperty("--w", String(w));
+    dialog.style.setProperty("--h", String(h));
+    dialog.classList.toggle("wide", w > h * 1.2);
+    const text = img.closest("figure")?.querySelector("figcaption");
+    caption.replaceChildren(...(text?.textContent?.trim() ? copyOf(text).childNodes : [img.alt]));
     dialog.showModal();
+    offerFile();
   }
+  /** Only worth a link when the file has clearly more to show than the window. */
+  function offerFile() {
+    const dialog = document.querySelector<HTMLDialogElement>("#image-zoom[open]");
+    const big = dialog?.querySelector("img");
+    const link = dialog?.querySelector<HTMLAnchorElement>(".image-zoom-file");
+    if (!dialog || !big || !link) return;
+    link.href = big.src;
+    link.hidden = Number(dialog.style.getPropertyValue("--w")) < big.clientWidth * 1.25;
+  }
+  window.addEventListener("resize", offerFile, { passive: true });
   document.addEventListener("click", (event) => {
     const target = event.target as Element | null;
-    // Any click inside the open zoom (image, caption, backdrop) closes it.
+    if (target?.closest(".image-zoom-file")) return;
+    // Any other click inside the open zoom (image, caption, backdrop) closes it.
     const open = target?.closest<HTMLDialogElement>("#image-zoom");
     if (open) {
       open.close();

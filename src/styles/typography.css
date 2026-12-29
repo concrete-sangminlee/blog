@@ -262,8 +262,46 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* "9.95e-1" broke after its hyphen. */
+.prose td[align="right"] {
+  white-space: nowrap;
+}
+
 .prose tr:hover td {
   background: var(--bg-surface);
+}
+
+/* A numbered table: "표 2. …" above it is its caption (rehype-prose). */
+.prose .table-figure .table-scroll {
+  margin: 0;
+}
+
+.prose .table-figure figcaption {
+  margin: 0 0 0.5rem;
+  break-after: avoid;
+}
+
+@media (width < 40rem) {
+  .prose table {
+    font-size: 0.875rem;
+  }
+
+  .prose :is(th, td) {
+    padding: 0.55rem 0.6rem;
+  }
+
+  .prose :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  /* What each row is about stays in sight while the numbers scroll under
+     it; --backdrop is the colour the table sits on. */
+  .prose .wide :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--backdrop, var(--bg));
+  }
 }
 
 /* Links in prose. Colour alone doesn't distinguish a link inside running
@@ -349,13 +387,25 @@
   margin: 0;
 }
 
+/* One look for figure and table captions: the number stands out, one line
+   sits centred under a figure, several lines read from the left. */
 .prose figcaption {
-  margin-top: 0.75rem;
-  font-size: 0.85rem;
+  width: fit-content;
+  margin: 0.75rem auto 0;
+  font-size: 0.875rem;
   line-height: 1.6;
-  text-align: center;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-wrap: pretty;
+}
+
+.caption-number {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Text between <Figure>'s tags goes on after the number in its caption. */
+.prose figcaption > p:first-of-type {
+  display: inline;
 }
 
 /* Inline semantics */
@@ -418,6 +468,7 @@
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   background: var(--bg-surface);
+  --backdrop: var(--bg-surface);
 }
 
 .prose details > summary {
@@ -511,7 +562,7 @@
   margin-right: 0;
 }
 
-.prose .katex {
+:is(.prose, .image-zoom) .katex {
   font-size: 1.08em;
 }
 
@@ -531,11 +582,11 @@
    after a link, bold text or code a word joiner does it, which has no width
    and is never copied. :where() keeps it below the printed link addresses
    (global.css). */
-.prose .glue {
+.glue {
   white-space: nowrap;
 }
 
-.prose .glue .loose {
+.glue .loose {
   white-space: normal;
 }
 
@@ -582,6 +633,13 @@
     /* Nothing moves by itself here; the reduced-motion rule's near-zero
        duration would freeze it. */
     animation-duration: auto !important;
+  }
+
+  /* The first column stays (see .wide above), so only the far edge fades. */
+  @media (width < 40rem) {
+    .prose .table-scroll.wide {
+      mask-image: linear-gradient(to right, #000 calc(100% - var(--fade-end)), transparent);
+    }
   }
 
   /* A mask hides the focus ring as well. */
@@ -639,42 +697,86 @@
   outline-offset: 3px;
 }
 
+/* The whole figure, as large as the window allows and no larger than the
+   file: a plot exported at 300 dpi is several windows wide. --w and --h are
+   the file's size (PostLayout). 7rem is for the caption and the link. */
 .image-zoom {
-  max-width: 96vw;
-  max-height: 94vh;
-  margin: auto;
+  --room-w: calc(100vw - 1.5rem);
+  --room-h: calc(100dvh - 7rem);
+  --shown: min(var(--w) * 1px, var(--room-w), var(--room-h) * var(--w) / var(--h));
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
   color: var(--text-secondary);
   background: var(--bg);
-  border: 1px solid var(--border-hover);
-  border-radius: 0.75rem;
+  border: 0;
   cursor: zoom-out;
 }
 
-.image-zoom::backdrop {
-  background: rgba(0, 0, 0, 0.85);
+.image-zoom[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 
 .image-zoom img {
-  display: block;
+  flex: none;
+  width: var(--shown);
+  height: auto;
   max-width: none;
+  aspect-ratio: var(--w) / var(--h);
   background: #f4f2ee;
 }
 
-.image-zoom-caption {
-  margin: 0;
-  padding: 0.6rem 1rem;
-  font-size: 0.85rem;
+/* A wide figure on a phone held upright lies on its side, as in a printed
+   journal: turning the phone shows it about twice as large. */
+@media (orientation: portrait) and (width < 40rem) {
+  .image-zoom.wide {
+    --shown: min(var(--w) * 1px, var(--room-h), var(--room-w) * var(--w) / var(--h));
+  }
+
+  .image-zoom.wide img {
+    /* The layout still sees the box as it was before turning. */
+    margin-block: calc((var(--shown) - var(--shown) * var(--h) / var(--w)) / 2);
+    rotate: 90deg;
+  }
 }
 
+.image-zoom-caption {
+  flex: none;
+  max-width: 46rem;
+  /* Three lines; a longer one scrolls. */
+  max-height: 4.6rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.75rem 1.5rem 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.image-zoom-caption p:first-of-type {
+  display: inline;
+}
+
+.image-zoom-file {
+  flex: none;
+  padding: 0.4rem 1.5rem;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+
+.image-zoom-file[hidden],
 .image-zoom-caption:empty {
   display: none;
 }
 
 .image-zoom-close {
-  /* Fixed to the window, so it stays reachable however far a wide figure
-     is scrolled (phones have no Escape key). */
   position: fixed;
   top: max(0.75rem, env(safe-area-inset-top));
   right: max(0.75rem, env(safe-area-inset-right));
@@ -688,6 +790,15 @@
   border: 1px solid var(--border-hover);
   border-radius: 999px;
   cursor: pointer;
+}
+
+/* On a turned plot the right corner holds the axis labels; the left one,
+   where the axes meet, is empty. */
+@media (orientation: portrait) and (width < 40rem) {
+  .image-zoom.wide .image-zoom-close {
+    right: auto;
+    left: max(0.75rem, env(safe-area-inset-left));
+  }
 }
 
 /* Back to top (PostLayout) */

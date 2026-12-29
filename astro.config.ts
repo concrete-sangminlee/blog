@@ -88,6 +88,8 @@ export default defineConfig({
         // vitesse-dark's focus border is fully transparent, which hid the
         // keyboard focus ring on scrollable code blocks.
         focusBorder: "#e8a849",
+        // Marked lines ({3-5} after the language) in the site's amber.
+        textMarkers: { markBackground: "rgba(232, 168, 73, 0.1)", markBorderColor: "#e8a849" },
       },
     }),
     mdx(),

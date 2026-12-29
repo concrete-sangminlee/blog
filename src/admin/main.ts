@@ -32,7 +32,7 @@ import {
 import { brokenIncoming, describeIncoming, linkTargets, type IncomingLink, type Inspect } from "./crosslinks";
 import { afterFailedPoll } from "./deploy-watch";
 import { bodyLine } from "./lines";
-import { framePageLinks, mathExtensions, PREVIEW_STYLE, previewSource } from "./preview";
+import { framePageLinks, mathExtensions, numberedTables, PREVIEW_STYLE, previewSource } from "./preview";
 import { numberedTargets } from "@/lib/anchors";
 import katexStylesheet from "katex/dist/katex.min.css?url";
 
@@ -1285,7 +1285,7 @@ document.querySelector(".format-tools")?.addEventListener("click", (event) => {
 });
 
 /**
- * "번호 링크": lists the body's numbered equations and figures when it
+ * "번호 링크": lists the body's numbered equations, figures and tables when it
  * opens; choosing one inserts `[식 (3.14)](#eq-3.14)` at the caret (or
  * around the selected words).
  */
@@ -1837,7 +1837,7 @@ async function openPreview() {
 
   // A .md post shows <Callout> and <Figure> as the plain tags they are there.
   const source = previewSource(ui.body.value, { mdx: targetFor(ui.slug.value.trim()).endsWith(".mdx") });
-  let html = await marked.parse(source.markdown);
+  let html = numberedTables(await marked.parse(source.markdown));
   if (source.footnotes.length > 0) {
     const items = await Promise.all(source.footnotes.map(async (note, i) => `<li id="fn-${i + 1}">${await marked.parseInline(note.text)}</li>`));
     html += `<section class="footnotes"><h2>각주</h2><ol>${items.join("")}</ol></section>`;

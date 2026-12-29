@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { equationId, figureId, numberedTargets, plainTag } from "../../src/lib/anchors.ts";
+import { captionNumber, equationId, figureId, numberedTargets, plainTag, tableId } from "../../src/lib/anchors.ts";
 
 describe("equationId", () => {
   it("reads the tag's TeX and its rendered text the same way", () => {
@@ -38,6 +38,33 @@ describe("figureId", () => {
   });
 });
 
+describe("tableId", () => {
+  it("numbers a caption that starts with the number and a full stop or colon", () => {
+    assert.equal(tableId("표 2. 물성"), "tbl-2");
+    assert.equal(tableId("표 2: 물성"), "tbl-2");
+    assert.equal(tableId("Table 3.1. Results"), "tbl-3.1");
+    assert.equal(tableId("표 3-1.물성"), "tbl-3-1");
+    assert.equal(tableId("표 2."), "tbl-2");
+  });
+
+  it("leaves sentences about a table alone", () => {
+    for (const text of ["표 2에서 보듯 오차가 준다.", "표 2 아래의 값", "표 2.5배로 늘었다", "표 2", "표본 3. 결과", "앞의 표 2. 물성"]) assert.equal(tableId(text), null, text);
+  });
+});
+
+describe("captionNumber", () => {
+  it("returns the number as written, with its mark", () => {
+    for (const [caption, number] of [
+      ["그림 2. 처짐", "그림 2."],
+      ["그림 1(a). 하중", "그림 1(a)."],
+      ["Fig. 3-1: Modes", "Fig. 3-1:"],
+      ["표 2.물성", "표 2."],
+      ["그림 4 모드", "그림 4"],
+    ] as const) assert.equal(captionNumber(caption), number);
+    for (const caption of ["단순보 처짐", "그림 10개를 비교", "그림 2에서 본 모드", "", undefined]) assert.equal(captionNumber(caption), "", String(caption));
+  });
+});
+
 describe("plainTag", () => {
   it("accepts tags whose id is the same before and after KaTeX", () => {
     assert.ok(plainTag("3.14"));
@@ -69,6 +96,18 @@ describe("numberedTargets", () => {
 
   it("leaves out a formula within a line, which gets no number", () => {
     assert.deepEqual(numberedTargets("$$x \\tag{1}$$ 다음\n\n$$\ny \\tag{2}\n$$").map((t) => t.id), ["eq-2"]);
+  });
+
+  it("lists tables by the caption above them, with or without a blank line, in either file type", () => {
+    const table = "| a | b |\n| --- | ---: |\n| 1 | 2 |";
+    const listed = (body: string) => numberedTargets(body).map(({ id, label, hint }) => `${id} ${label} ${hint}`);
+    assert.deepEqual(listed(`표 1. 물성\n${table}\n\n**표 2.** $h$에 따른 결과\n\n${table}\n\n**Table 3: 긴 설명이\n두 줄이다**\n\n\na | b\n--- | ---\n1 | 2`), [
+      "tbl-1 표 1 물성",
+      "tbl-2 표 2 $h$에 따른 결과",
+      "tbl-3 Table 3 긴 설명이 두 줄이다",
+    ]);
+    assert.deepEqual(listed(`## 결과\n표 4. 물성\n${table}`), ["tbl-4 표 4 물성"], "right below a heading");
+    assert.deepEqual(listed(`표 1에서 보듯 줄어든다.\n\n${table}\n\n표 2. 표가 없는 문단\n\n글\n\n앞 문장에 이어\n표 3. 물성\n\n${table}`), []);
   });
 
   it("skips code", () => {

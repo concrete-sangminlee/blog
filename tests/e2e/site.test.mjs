@@ -45,7 +45,7 @@ describe("fixture build output", () => {
     assert.match(html, /id="footnote-label">각주<\/h2>/, "footnote heading has no permalink");
     assert.doesNotMatch(html, /data-toc-slug="footnote-label"/, "footnotes are not a TOC section");
     assert.match(html, /<div class="callout callout-warning" role="note" aria-label="단위 주의"/);
-    assert.match(html, /<figcaption>그림 1\./);
+    assert.match(html, /<figcaption><span class="caption-number">그림 1\.<\/span> 픽스처에서/);
   });
 
   it("collects heading ids and TOC text before KaTeX renders them", async () => {
@@ -138,6 +138,8 @@ describe("fixture build output", () => {
     const html = await read("structural-analysis-notes/index.html");
     assert.doesNotMatch(html, /Copy to clipboard|Copied!|Terminal window/);
     assert.match(html, /title="코드 복사" data-copied="복사했습니다"/);
+    // Marked lines are amber like the rest of the site, not the theme's blue.
+    assert.match(html, /--ec-tm-markBg:rgba\(232, 168, 73, 0\.1\);/);
     // ```fortran is Shiki's fortran-free-form: coloured, not plain text.
     const plain = await read("plain-markdown-post/index.html");
     const fortran = plain.slice(plain.indexOf("program"), plain.indexOf("end program"));
@@ -217,6 +219,7 @@ describe("fixture site in a browser", () => {
       ["/blog/structural-analysis-notes/", 1360],
       ["/blog/structural-analysis-notes/", 390],
       ["/blog/plain-markdown-post/", 390],
+      ["/blog/column-buckling-notes/", 390],
       ["/blog/does-not-exist/", 1360],
     ];
     const failures = [];
@@ -896,7 +899,7 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("opens a figure wider than the column at full size, and closes it", async () => {
+  it("opens a figure wider than the column, and closes it", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 900 } });
     const figure = page.locator(".prose figure img");
     await figure.scrollIntoViewIfNeeded();
@@ -920,19 +923,126 @@ describe("fixture site in a browser", () => {
     await page.keyboard.press("Escape");
     await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
     await page.context().close();
+  });
 
-    // On a phone the figure scrolls sideways; the close button stays in view.
-    const { page: phone } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-    const small = phone.locator(".prose figure img");
-    await small.scrollIntoViewIfNeeded();
-    await phone.waitForFunction(() => document.querySelector(".prose figure img")?.complete);
-    await small.focus();
-    await phone.keyboard.press("Enter");
-    await phone.locator("#image-zoom[open]").waitFor();
-    await phone.evaluate(() => (document.getElementById("image-zoom").scrollLeft = 10_000));
-    const close = await phone.locator(".image-zoom-close").boundingBox();
-    assert.ok(close.x >= 0 && close.x + close.width <= 390, `close button at x=${close.x}`);
-    await phone.context().close();
+  it("shows a wide figure whole and as large as each window allows, however the phone is turned", async () => {
+    const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const figure = page.locator("#fig-1 img");
+    await figure.scrollIntoViewIfNeeded();
+    await page.locator("#fig-1 img.zoomable").waitFor();
+    const inline = await figure.boundingBox();
+    await figure.tap();
+    const dialog = page.locator("#image-zoom[open]");
+    await dialog.waitFor();
+    // Upright phone, turned while the figure is open, then a desktop window.
+    for (const [viewport, turned] of [[{ width: 390, height: 844 }, true], [{ width: 844, height: 390 }, false], [{ width: 1360, height: 850 }, false], [{ width: 320, height: 640 }, true]]) {
+      const at = `@${viewport.width}x${viewport.height}`;
+      await page.setViewportSize(viewport);
+      await page.waitForFunction((width) => innerWidth === width, viewport.width);
+      const image = await dialog.locator("img").boundingBox();
+      assert.ok(image.x >= 0 && image.y >= 0 && image.x + image.width <= viewport.width && image.y + image.height <= viewport.height, `${at} the figure is cut off: ${JSON.stringify(image)}`);
+      assert.equal(image.height > image.width, turned, `${at} ${turned ? "turned" : "upright"}`);
+      const [long, short] = [Math.max(image.width, image.height), Math.min(image.width, image.height)];
+      assert.ok(Math.abs(long / short - 2080 / 736) < 0.02, `${at} it keeps its proportions`);
+      if (viewport.width === 390) assert.ok(long >= 2 * inline.width, `${long}px long, ${inline.width}px in the text`);
+      for (const part of [".image-zoom-caption", ".image-zoom-file", ".image-zoom-close"]) {
+        const box = await dialog.locator(part).boundingBox();
+        assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${at} ${part} is in the window`);
+      }
+    }
+    // The text written between the tags follows the number on its line, with a space between.
+    for (const caption of ["#fig-1 figcaption", ".image-zoom-caption"]) {
+      const { text, line } = await page.locator(caption).evaluate((el) => {
+        const [number, description] = [el.querySelector(".caption-number"), el.querySelector("p")].map((part) => part.getClientRects()[0]);
+        return { text: el.textContent.replace(/\s+/g, " "), line: Math.abs(number.top - description.top) < 5 && description.left > number.right + 2 };
+      });
+      assert.match(text, /^그림 1\. 핀-핀 기둥의/, caption);
+      assert.ok(line, `${caption} is one line of text`);
+    }
+    assert.equal(await dialog.locator("[id]").count(), 0, "the caption's copy repeats no id");
+    const { violations } = await new AxeBuilder({ page }).include("#image-zoom").analyze();
+    assert.deepEqual(violations.map((v) => v.id), []);
+    assert.deepEqual(problems, []);
+    await page.context().close();
+  });
+
+  it("offers a figure's file when it has more to show, and leaves the figure open behind it", async () => {
+    // 1200px wide: twice what a phone shows, all of it on a desktop.
+    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const figure = page.locator("#fig-1 img");
+    await figure.scrollIntoViewIfNeeded();
+    await page.locator("#fig-1 img.zoomable").waitFor();
+    await figure.tap();
+    const link = page.locator("#image-zoom[open] .image-zoom-file");
+    assert.equal(await link.getAttribute("href"), `${server.origin}/blog/og/index.png`);
+    assert.notEqual(await link.getAttribute("data-astro-reload"), null, "the client router leaves the file to the browser");
+    const closed = await link.evaluate((a) => {
+      a.addEventListener("click", (event) => event.preventDefault());
+      a.click();
+      return !document.getElementById("image-zoom").open;
+    });
+    assert.equal(closed, false);
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await link.waitFor({ state: "hidden" });
+    await page.locator("#image-zoom .image-zoom-close").click();
+    await page.locator("#image-zoom:not([open])").waitFor({ state: "attached" });
+
+    // An SVG that gives only its proportions reports 300×150.
+    const svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 400'/%3E";
+    await figure.evaluate((img, src) => Object.assign(img, { src, width: 1600, height: 400 }), svg);
+    await page.waitForFunction(() => document.querySelector("#fig-1 img").naturalWidth === 300);
+    await figure.click();
+    const box = await page.locator("#image-zoom[open] img").boundingBox();
+    assert.ok(box.width > 1300 && Math.abs(box.width / box.height - 4) < 0.02, `${box.width}x${box.height}`);
+    await page.context().close();
+  });
+
+  it("numbers tables, keeps their values whole on a phone and the first column in place", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await fontsLoaded(page);
+    assert.match(await page.locator("figure#tbl-1 figcaption").innerText(), /^표 1\. 요소 수에 따른/);
+    assert.equal(await page.locator("#tbl-2 .table-scroll").getAttribute("aria-label"), "표 2 (가로로 스크롤 가능)");
+    const small = await page.locator("#tbl-1").evaluate((figure) => {
+      const lines = (cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      };
+      const scroller = figure.querySelector(".table-scroll");
+      return { wrapped: [...figure.querySelectorAll('td[align="right"]')].filter((cell) => lines(cell) > 1).map((cell) => cell.textContent), over: scroller.scrollWidth - scroller.clientWidth };
+    });
+    assert.deepEqual(small, { wrapped: [], over: 0 });
+
+    // Seven columns scroll under the first one.
+    const wide = page.locator("#tbl-2 .table-scroll");
+    await wide.scrollIntoViewIfNeeded();
+    const cells = () => wide.evaluate((el) => [...el.querySelectorAll("tbody tr:first-child td")].slice(0, 2).map((td) => Math.round(td.getBoundingClientRect().left)));
+    const before = await cells();
+    await wide.evaluate((el) => (el.scrollLeft = 20));
+    const after = await cells();
+    assert.equal(after[0], before[0], "the first column stays");
+    assert.equal(after[1], before[1] - 20, "the second scrolls");
+    // Opaque, in the colour of whatever the table sits on.
+    const backgrounds = await wide.evaluate((el) => {
+      const of = (node) => getComputedStyle(node).backgroundColor;
+      const fold = document.querySelector(".prose").appendChild(document.createElement("details"));
+      fold.open = true;
+      const copy = fold.appendChild(el.cloneNode(true));
+      return { page: [of(el.querySelector("tbody td")), of(document.body)], fold: [of(copy.querySelector("tbody td")), of(fold)] };
+    });
+    assert.equal(backgrounds.page[0], backgrounds.page[1]);
+    assert.equal(backgrounds.fold[0], backgrounds.fold[1]);
+    await wide.focus();
+    assert.ok(await ringShows(page, wide), "the focus ring is drawn on both sides");
+    await page.context().close();
+
+    const { page: callout } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 844 } });
+    const [cell, box] = await callout.locator(".callout").evaluate((el) => {
+      el.querySelector(".callout-body").innerHTML = '<div class="table-scroll wide"><table><tr><td>1</td></tr></table></div>';
+      return [el.querySelector("td"), el].map((node) => getComputedStyle(node).backgroundColor);
+    });
+    assert.equal(cell, box);
+    await callout.context().close();
   });
 
   it("offers a citation to copy and the post's revision history", async () => {

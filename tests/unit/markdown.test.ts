@@ -174,6 +174,42 @@ describe("rehypeProse display formulas", () => {
   });
 });
 
+describe("rehypeProse tables", () => {
+  const table = (columns: number) => `<table><tr>${"<td>1</td>".repeat(columns)}</tr></table>`;
+  const prose = (html: string) => run(html, [[rehypeProse as never]]);
+
+  it("turns the paragraph \"표 2. …\" above a table into its caption and gives it an id", async () => {
+    const wrapped = '<div class="table-scroll" tabindex="0" role="region" aria-label="표 2 (가로로 스크롤 가능)"><table>';
+    for (const [paragraph, rest] of [
+      ["<p>표 2. 처짐 <a href=\"/blog/a/\">자료</a></p>", ' 처짐 <a href="/blog/a/">자료</a>'],
+      ["<p><strong>표 2.</strong> 처짐</p>", " 처짐"],
+      ["<p><strong>표 2. 처짐</strong></p>", "<strong> 처짐</strong>"],
+    ] as const) {
+      const html = await prose(`${paragraph}\n${table(2)}\n<p>다음</p>`);
+      assert.ok(html.startsWith(`<figure id="tbl-2" class="table-figure"><figcaption><span class="caption-number">표 2.</span>${rest}</figcaption>${wrapped}`), html);
+      assert.match(html, /<\/figure>\n<p>다음<\/p>$/);
+    }
+    assert.match(await prose(`<p>표 <strong>2</strong>. 처짐</p>${table(2)}`), /id="tbl-2" class="table-figure"><figcaption>표 <strong>2<\/strong>\. 처짐</);
+  });
+
+  it("leaves other paragraphs alone, and names tables apart", async () => {
+    const html = await prose(`<p>표 2에서 보듯</p>${table(2)}<p>표 1. 가</p>${table(2)}<p>표 1. 나</p>${table(2)}`);
+    assert.match(html, /^<p>표 2에서 보듯<\/p><div class="table-scroll" tabindex="0" role="region" aria-label="1번째 표 \(가로로 스크롤 가능\)">/);
+    assert.equal((html.match(/id="tbl-1"/g) ?? []).length, 1, "the first table with a number keeps it");
+    assert.equal((html.match(/<figure/g) ?? []).length, 2);
+  });
+
+  it("still processes what is in the cells of a captioned table", async () => {
+    const html = await prose('<p>표 1. 가</p><table><tr><td><a href="https://a.example/">가</a></td></tr></table>');
+    assert.match(html, /<a href="https:\/\/a\.example\/" rel="noopener noreferrer">/);
+  });
+
+  it("marks tables whose first column should stay in place", async () => {
+    assert.match(await prose(table(4)), /class="table-scroll"/);
+    assert.match(await prose(table(5)), /class="table-scroll wide"/);
+  });
+});
+
 describe("rehypeProse particles", () => {
   const inline = (tex: string) => katex.renderToString(tex);
   /** The page's text with each unbreakable piece in ‹…›. */

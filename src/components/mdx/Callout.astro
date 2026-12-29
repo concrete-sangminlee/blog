@@ -40,7 +40,9 @@ const label = title ?? LABELS[type];
     border-left-width: 3px;
     border-left-color: var(--callout-color);
     border-radius: 0.5rem;
-    background: color-mix(in srgb, var(--callout-color) 6%, transparent);
+    background: var(--backdrop);
+    /* Opaque, for a table's fixed first column (typography.css). */
+    --backdrop: color-mix(in srgb, var(--callout-color) 6%, var(--bg));
   }
 
   .callout-note { --callout-color: #7aa2f7; }

@@ -1,10 +1,11 @@
 import { maskCode } from "./post-rules.ts";
 
 /**
- * Addresses for numbered equations and figures, so a post can link to
- * "식 (3.14)" with `[식 (3.14)](#eq-3.14)` and to "그림 2" with
- * `[그림 2](#fig-2)`. The build (rehype-prose, <Figure>) gives the ids and
- * the content check flags links to numbers the post doesn't have.
+ * Addresses for numbered equations, figures and tables, so a post can link
+ * to "식 (3.14)" with `[식 (3.14)](#eq-3.14)`, to "그림 2" with
+ * `[그림 2](#fig-2)` and to "표 2" with `[표 2](#tbl-2)`. The build
+ * (rehype-prose, <Figure>) gives the ids and the content check flags links
+ * to numbers the post doesn't have.
  */
 
 /** Characters kept in an id; everything else is dropped. */
@@ -42,6 +43,21 @@ export function figureId(caption: string | undefined): string | null {
   return match?.[1] ? `fig-${match[1]}${(match[2] ?? match[3] ?? "").toLowerCase()}` : null;
 }
 
+/**
+ * Id for a table whose caption, the paragraph right above it, starts with
+ * "표 2.", "표 2:" or "Table 2.": `tbl-2`. The mark after the number is
+ * needed: "표 2에서 보듯" and "표 2 아래" are sentences.
+ */
+export function tableId(caption: string): string | null {
+  const number = /^\s*(?:표|Table)\s*(\d+(?:[.-]\d+)*)[.:](?!\d)/iu.exec(caption)?.[1];
+  return number ? `tbl-${number}` : null;
+}
+
+/** The number a caption starts with, as written: "그림 2.", "Fig. 3-1", "표 2:". Empty for an unnumbered caption. */
+export function captionNumber(caption: string | undefined): string {
+  return /^\s*(?:그림|표|Fig(?:ure)?\.?|Table)\s*\d+(?:[.-]\d+)*(?:[a-z]|\s*\([a-z]\))?(?![\p{L}\p{N}])[.:]?/iu.exec(caption ?? "")?.[0] ?? "";
+}
+
 /** `\tag{…}` and `\tag*{…}` in TeX source (no nested braces). */
 export const TEX_TAG = /\\tag\*?\s*\{([^{}]*)\}/g;
 
@@ -50,10 +66,10 @@ export function plainTag(label: string): boolean {
   return /^[\p{L}\p{N}.\-–\s]+$/u.test(label);
 }
 
-/** A numbered equation or figure a post can link to. */
+/** A numbered equation, figure or table a post can link to. */
 export interface NumberedTarget {
   id: string;
-  /** Link text: "식 (3.14)", "그림 2". */
+  /** Link text: "식 (3.14)", "그림 2", "표 2". */
   label: string;
   /** What it is, to tell several apart: the TeX or the caption. */
   hint: string;
@@ -61,7 +77,27 @@ export interface NumberedTarget {
 
 const FIGURE_CAPTION = /<Figure\b(?:"[^"]*"|'[^']*'|[^>"'])*?\scaption=(?:\{\s*)?(?:"([^"]*)"|'([^']*)')/g;
 
-/** The body's numbered equations and figures in reading order (code skipped), for the admin's link menu. */
+const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/** A line of a paragraph: not blank, a heading, a quote, a tag or a table row. */
+const PARAGRAPH_LINE = /^ {0,3}(?!#{1,6}[ \t]|[>|<])\S/;
+
+/** The paragraph right above each table, with or without a blank line between, and where it starts. */
+function paragraphsAboveTables(prose: string): { text: string; index: number }[] {
+  const lines = prose.split("\n");
+  const found: { text: string; index: number }[] = [];
+  lines.forEach((line, row) => {
+    if (!TABLE_DELIMITER.test(line) || !lines[row - 1]?.includes("|")) return;
+    let end = row - 1;
+    while (end > 0 && !lines[end - 1]?.trim()) end--;
+    let start = end;
+    while (start > 0 && PARAGRAPH_LINE.test(lines[start - 1] ?? "")) start--;
+    if (start === end) return;
+    found.push({ text: lines.slice(start, end).join(" "), index: lines.slice(0, start).join("\n").length });
+  });
+  return found;
+}
+
+/** The body's numbered equations, figures and tables in reading order (code skipped), for the admin's link menu. */
 export function numberedTargets(body: string): NumberedTarget[] {
   const { prose } = maskCode(body);
   const found: (NumberedTarget & { index: number })[] = [];
@@ -83,6 +119,13 @@ export function numberedTargets(body: string): NumberedTarget[] {
     if (!id) continue;
     const label = (FIGURE_NUMBER.exec(caption)?.[0] ?? "").trim();
     found.push({ id, label, hint: caption.slice(label.length).replace(/^[\s.:]+/, "").trim(), index: figure.index });
+  }
+  for (const { text, index } of paragraphsAboveTables(prose)) {
+    const caption = text.replaceAll("**", "");
+    const id = tableId(caption);
+    if (!id) continue;
+    const number = captionNumber(caption);
+    found.push({ id, label: number.replace(/[.:]$/, "").trim(), hint: caption.slice(number.length).trim(), index });
   }
   const seen = new Set<string>();
   return found

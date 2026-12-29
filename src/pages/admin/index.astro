@@ -208,7 +208,7 @@ const newTokenUrl =
                 <button type="button" class="btn btn-ghost btn-sm" data-format="list" title="목록 (- )">목록</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-format="math" title="수식 블록 ($$ … $$)">수식</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-format="table" title="표 틀 넣기">표</button>
-                <button type="button" class="btn btn-ghost btn-sm" popovertarget="ref-menu" title="번호 붙은 식·그림으로 가는 링크">번호 링크</button>
+                <button type="button" class="btn btn-ghost btn-sm" popovertarget="ref-menu" title="번호 붙은 식·그림·표로 가는 링크">번호 링크</button>
               </span>
               <button type="button" id="image-btn" class="btn btn-ghost btn-sm">이미지 추가</button>
               <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" multiple hidden />
@@ -218,7 +218,7 @@ const newTokenUrl =
             <div id="ref-menu" class="ref-menu" popover role="dialog" aria-labelledby="ref-heading">
               <h2 id="ref-heading" class="side-title">번호 링크 넣기</h2>
               <p id="ref-empty" class="muted small">
-                아직 번호 붙은 식이나 그림이 없습니다. 수식 안에 <code>\tag&#123;1&#125;</code>을 쓰거나, <code>&lt;Figure&gt;</code> 캡션을 "그림 1."로 시작하세요.
+                아직 번호 붙은 식, 그림, 표가 없습니다. 수식 안에 <code>\tag&#123;1&#125;</code>을 쓰거나, <code>&lt;Figure&gt;</code> 캡션을 "그림 1."로, 표 바로 윗줄을 "표 1. 설명"으로 시작하세요.
               </p>
               <ul id="ref-list" class="ref-list"></ul>
             </div>

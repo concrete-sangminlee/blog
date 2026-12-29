@@ -1,7 +1,7 @@
 import type { Element, ElementContent, Root } from "hast";
 import { toString } from "hast-util-to-string";
-import { SKIP, visit } from "unist-util-visit";
-import { equationId } from "../anchors.ts";
+import { CONTINUE, SKIP, visit } from "unist-util-visit";
+import { captionNumber, equationId, tableId } from "../anchors.ts";
 
 const HEADING_RE = /^h[2-4]$/;
 export const FOOTNOTE_LABEL_ID = "footnote-label";
@@ -32,6 +32,8 @@ export function headingDisplayText(text: string, filePath: string | undefined): 
  *   runs after Astro's heading-id pass so TOC text stays clean.
  * - Wraps tables in a horizontally scrollable, keyboard-focusable region
  *   so wide tables don't blow out the page width on phones.
+ * - Turns a paragraph "표 2. …" right above a table into its caption and
+ *   gives the table an id (`tbl-2`) to link to.
  * - Lazy-loads and async-decodes prose images.
  * - Marks external links `rel="noopener noreferrer"` without forcing a
  *   new tab (readers decide that themselves).
@@ -48,7 +50,7 @@ export function headingDisplayText(text: string, filePath: string | undefined): 
 export default function rehypeProse() {
   return (tree: Root, file: ProseFile) => {
     let tables = 0;
-    const equations = new Set<string>();
+    const numbered = new Set<string>();
     // Text collected by rehypeHeadingIds before KaTeX ran: toString() on the
     // heading now would read KaTeX's MathML, TeX annotation and HTML copies.
     const collected = new Map(
@@ -77,8 +79,8 @@ export default function rehypeProse() {
         const tags = equationTags(node);
         for (const tag of tags) {
           const id = equationId(renderedText(tag));
-          if (!id || equations.has(id)) continue;
-          equations.add(id);
+          if (!id || numbered.has(id)) continue;
+          numbered.add(id);
           (tags.length === 1 ? node : tag).properties["id"] = id;
         }
         separateNumber(node);
@@ -91,20 +93,33 @@ export default function rehypeProse() {
 
       if (node.tagName === "table" && parent && typeof index === "number") {
         if (parent.type === "element" && hasClass(parent, "table-scroll")) return undefined;
+        const caption = tableCaption(parent as Element | Root, index);
         const wrapper: Element = {
           type: "element",
           tagName: "div",
           properties: {
-            className: ["table-scroll"],
+            className: columnCount(node) >= WIDE_TABLE ? ["table-scroll", "wide"] : ["table-scroll"],
             tabIndex: 0,
             role: "region",
-            // Numbered so several tables don't share one region name.
-            ariaLabel: `표 ${++tables} (가로로 스크롤 가능)`,
+            // Counted when unnumbered, so several tables don't share one name.
+            ariaLabel: `${caption?.label ?? `${++tables}번째 표`} (가로로 스크롤 가능)`,
           },
           children: [node],
         };
-        parent.children[index] = wrapper;
-        return undefined;
+        if (!caption) {
+          parent.children[index] = wrapper;
+          return undefined;
+        }
+        const figure: Element = {
+          type: "element",
+          tagName: "figure",
+          properties: { ...(numbered.has(caption.id) ? {} : { id: caption.id }), className: ["table-figure"] },
+          children: [{ type: "element", tagName: "figcaption", properties: {}, children: caption.children }, wrapper],
+        };
+        numbered.add(caption.id);
+        parent.children.splice(caption.index, index - caption.index + 1, figure);
+        // On to the table's own cells, then to what follows the figure.
+        return [CONTINUE, caption.index + 1];
       }
 
       // GFM task items render a bare disabled checkbox; name it with the
@@ -186,6 +201,53 @@ function equationTags(display: Element): Element[] {
     return SKIP;
   });
   return tags;
+}
+
+/** Columns from which a table's first column stays put on a phone while the rest scrolls. */
+const WIDE_TABLE = 5;
+
+function columnCount(table: Element): number {
+  let count = 0;
+  visit(table, "element", (node) => {
+    if (node.tagName !== "tr") return undefined;
+    count = Math.max(count, node.children.filter((child) => child.type === "element").length);
+    return SKIP;
+  });
+  return count;
+}
+
+/** The paragraph "표 2. …" right above the table at `index`, if there is one. */
+function tableCaption(parent: Element | Root, index: number) {
+  let at = index - 1;
+  while (at >= 0 && isBlank(parent.children[at])) at--;
+  const above = parent.children[at];
+  if (above?.type !== "element" || above.tagName !== "p") return null;
+  const text = renderedText(above).trim();
+  const id = tableId(text);
+  if (!id) return null;
+  const number = captionNumber(text);
+  // Bold in the source or not, the number looks the same as a figure's.
+  const bare = cutStart(above.children, number);
+  const children = bare ? [span("caption-number", [{ type: "text", value: number }]), ...bare] : above.children;
+  return { id, index: at, label: number.replace(/[.:]$/, ""), children };
+}
+
+function isBlank(node: Root["children"][number] | undefined): boolean {
+  return node?.type === "text" && !node.value.trim();
+}
+
+/** `nodes` without the text they start with, or null when other markup splits that text. */
+function cutStart(nodes: ElementContent[], start: string): ElementContent[] | null {
+  const [first, ...rest] = nodes;
+  if (first?.type === "text") {
+    const value = first.value.trimStart();
+    return value.startsWith(start) ? [{ type: "text", value: value.slice(start.length) }, ...rest] : null;
+  }
+  if (first?.type !== "element") return null;
+  const children = cutStart(first.children, start);
+  if (!children) return null;
+  const empty = children.every((child) => child.type === "text" && !child.value);
+  return empty ? rest : [{ ...first, children }, ...rest];
 }
 
 /**
