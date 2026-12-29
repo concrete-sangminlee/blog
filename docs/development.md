@@ -16,7 +16,7 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 
 - **PNG social cards**: 글마다 1200×630 카드를 자동 생성합니다. 카카오톡·X·페이스북·슬랙은 SVG `og:image`를 표시하지 않으므로 PNG로 굽습니다. 카드는 글 머리(태그, 제목, 설명, 날짜)를 그대로 옮긴 모양이고, 제목이 길면 글자를 줄여 3줄 안에 넣습니다. 글이 아닌 쪽에는 홈 화면의 제목과 소개가 적힌 기본 카드를 씁니다.
 - **Page frame**: 머리글, 본문, 바닥글이 폭 65rem인 한 틀(`.page-frame`)을 함께 씁니다. 틀은 글 열 45rem과 여백 열 14rem으로 나뉘고, 여백 열에는 글의 목차와 목록의 날짜·태그가 들어갑니다. 메뉴 링크 세 개는 폭과 자바스크립트에 상관없이 늘 보이고, 머리글은 화면 위에 붙어 따라옵니다. 폭이 22.5rem보다 좁아 메뉴가 둘째 줄로 내려가면 따라오지 않습니다.
-- **Heading font**: 제목의 한글은 Noto Serif KR로 씁니다. 전체 글꼴(14MB) 대신 제목에 나온 글자만 담은 `/blog/fonts/heading.woff2`를 빌드 때 만듭니다(`src/utils/heading-font.ts`, 예시 글 4편에 약 21KB). 글 제목과 절 제목은 저절로 들어가지만, **페이지나 컴포넌트에 새 제목(h1~h4)을 넣으면 그 파일의 `FIXED` 목록에도 적어야 합니다.** 빠뜨리면 `check:dist`가 알려 줍니다. admin과 미리보기의 제목은 Pretendard입니다. 새 글의 글자가 배포된 글꼴에는 아직 없기 때문입니다.
+- **Heading font**: 제목의 한글은 Noto Serif KR로 씁니다. 전체 글꼴(14MB) 대신 제목에 나온 글자만 담은 `/blog/fonts/heading.woff2`를 빌드 때 만듭니다(`src/utils/heading-font.ts`, 예시 글 4편에 약 22KB). 글 제목과 절 제목은 저절로 들어가지만, **페이지나 컴포넌트에 새 제목(h1~h4)을 넣으면 그 파일의 `FIXED` 목록에도 적어야 합니다.** 빠뜨리면 `check:dist`가 알려 줍니다. admin과 그 미리보기에는 쓰지 않습니다. 새 글의 글자가 배포된 글꼴에는 아직 없기 때문입니다.
 - **Publish gate**: `draft: false` 글은 `verified: true`가 있어야 스키마·감사·admin 저장을 모두 통과합니다.
 - **One rulebook**: 제목·설명 길이, slug, 날짜, 문체 감사 규칙이 `src/lib/post-rules.ts` 한 곳에 있고 콘텐츠 스키마, `audit:blog`, `new-post`, admin이 모두 이것을 씁니다.
 - **Writing extras**: 단에 맞춰 줄어든 그림은 눌러서 원래 크기로 보기, 섹션 고유 링크(`#`, 누르면 주소가 복사됨), 코드 줄 번호(```` ```python showLineNumbers ````), 모바일 접이식 목차, 태그 기반 관련 글, 각주(한국어 라벨, 마우스를 올리거나 Tab으로 가면 본문 옆에 내용 미리보기), 번호 붙은 식·그림으로 가는 링크([쓰는 법](writing.md#식과-그림을-번호로-가리키기)), 가로 스크롤 표, KaTeX(수식이 있는 글에서만 로드), 인쇄용 스타일, MDX 컴포넌트 `<Callout>`·`<Figure>`.

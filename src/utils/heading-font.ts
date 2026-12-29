@@ -27,7 +27,7 @@ const FIXED = [
 ];
 
 /** Headings written as HTML in a post, which Astro doesn't collect. */
-const HTML_HEADINGS = /<h([1-4])[\s>][\s\S]*?<\/h\1>/g;
+const HTML_HEADINGS = /<h([1-4])[\s>][\s\S]*?<\/h\1>/gi;
 
 async function build() {
   const texts = [...FIXED];

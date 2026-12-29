@@ -36,7 +36,7 @@ const BUDGET = {
   js: 25 * 1024,
   adminJs: 90 * 1024,
   // Not gzipped: WOFF2 is compressed already. About 600 syllables; the four
-  // example posts need 21 KB.
+  // example posts need 22 KB.
   headingFont: 120 * 1024,
 };
 

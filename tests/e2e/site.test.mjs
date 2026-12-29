@@ -648,6 +648,9 @@ describe("fixture site in a browser", () => {
     await loaded();
     assert.equal(await page.evaluate(() => document.fonts.check("600 20px 'Heading KR'", "단순보")), true);
     for (const selector of ["h1", ".prose h2", ".prose h3"]) assert.match(await drawnWith(selector), /Noto Serif KR/, selector);
+    // Emphasis within a heading too: running text sets it in another stack.
+    await page.locator(".prose h3").first().evaluate((h) => h.replaceChildren(Object.assign(document.createElement("em"), { textContent: "가정" })));
+    assert.equal(await drawnWith(".prose h3 em"), "Noto Serif KR SemiBold");
     assert.deepEqual(requests.length, 1, `font requests: ${requests}`);
 
     // Running text, quotes included, stays in one upright sans.
