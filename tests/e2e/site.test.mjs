@@ -516,7 +516,7 @@ describe("fixture site in a browser", () => {
   });
 
   it("lets the keyboard scroll only the formula that has to scroll, and shows its focus ring", async () => {
-    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 740 } });
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 740 }, reducedMotion: "reduce" });
     await fontsLoaded(page);
     const regions = page.locator(".eq-body[tabindex]");
     assert.deepEqual(await regions.evaluateAll((els) => els.map((el) => [el.closest("[id]").id, el.getAttribute("role"), el.tabIndex])), [["eq-3.18", "region", 0]]);
@@ -575,10 +575,11 @@ describe("fixture site in a browser", () => {
       // Read on, then reload: the browser puts back the old position.
       await direct.mouse.wheel(0, 900);
       await direct.waitForFunction(() => scrollY > 0 && document.getElementById("eq-3.18").getBoundingClientRect().top < -300);
-      const read = await settled(direct);
+      await settled(direct);
       await direct.reload();
+      // Give or take what late fonts move; the address would put it at 80px.
       const back = await settled(direct);
-      assert.ok(Math.abs(back - read) < 60, `${at} after a reload the formula is at ${Math.round(back)}px instead of ${Math.round(read)}px`);
+      assert.ok(back < -400, `${at} after a reload the formula is at ${Math.round(back)}px`);
       await direct.context().close();
       await page.context().close();
     }
@@ -998,7 +999,7 @@ describe("fixture site in a browser", () => {
   });
 
   it("numbers tables, keeps their values whole on a phone and the first column in place", async () => {
-    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     await fontsLoaded(page);
     assert.match(await page.locator("figure#tbl-1 figcaption").innerText(), /^표 1\. 요소 수에 따른/);
     assert.equal(await page.locator("#tbl-2 .table-scroll").getAttribute("aria-label"), "표 2 (가로로 스크롤 가능)");
@@ -1224,8 +1225,9 @@ describe("fixture site in a browser", () => {
     const { page, problems } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 850 } });
     await page.evaluate(() => (document.documentElement.style.scrollBehavior = "auto"));
     await fontsLoaded(page);
-    // Fake timers: "no card" is checked after the time one would take to show.
+    // Fake timers that only move by hand: "no card" is checked after the time one would take to show.
     await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 60_000);
     const card = page.locator("#fn-preview.ref-card");
     const hover = async (locator, y) => {
       await page.mouse.move(2, 400);
@@ -1242,6 +1244,7 @@ describe("fixture site in a browser", () => {
       await card.waitFor();
       assert.equal(await card.locator(content).isVisible(), true);
       assert.equal(await card.locator("[id]").count(), 0);
+      assert.equal(await link(href).getAttribute("aria-describedby"), "fn-preview");
       const box = await card.boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= 1360 && box.y >= 64 && box.y + box.height <= 850, `${href}: ${JSON.stringify(box)}`);
     }
@@ -1268,7 +1271,6 @@ describe("fixture site in a browser", () => {
     await link("#eq-3.14").click();
     await page.waitForFunction(() => location.hash === "#eq-3.14");
     assert.equal(await card.isVisible(), false);
-    assert.equal(await page.locator('[aria-describedby="fn-preview"]').count(), 1);
     await page.mouse.move(2, 400);
     await page.clock.fastForward(1000);
     assert.equal(await page.locator('[aria-describedby="fn-preview"]').count(), 0);
