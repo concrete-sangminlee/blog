@@ -629,17 +629,18 @@ describe("admin", () => {
     await page.click('[popovertarget="ref-menu"]');
     assert.equal(await page.locator("#ref-empty").isVisible(), true, "explains how to number when nothing is numbered");
     await page.keyboard.press("Escape");
-    await page.fill("#ed-body", '$$\nx^2 \\tag{3.14}\n$$\n\n<Figure src="/blog/og/index.png" alt="카드" caption="그림 2. 카드" />\n\n**표 1.** 물성\n\n| 기호 | 값 |\n| --- | ---: |\n| E | 30 |\n\n');
-    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.fill("#ed-body", '$$\nx^2 \\tag{3.14}\n$$\n\n\n\n<Figure src="/blog/og/index.png" alt="카드" caption="그림 2. 카드" />\n\n**표 1.** 물성\n\n| 기호 | 값 |\n| --- | ---: |\n| E | 30 |');
+    // Above the figure, which pushes what is below it down when it loads: the click in the preview could miss.
+    await page.locator("#ed-body").evaluate((el) => el.setSelectionRange(el.value.indexOf("<Figure") - 2, el.value.indexOf("<Figure") - 2));
     await page.click('[popovertarget="ref-menu"]');
     assert.deepEqual(await page.locator(".ref-item strong").allTextContents(), ["식 (3.14)", "그림 2", "표 1"]);
     assert.equal(await page.locator("#ref-empty").isVisible(), false);
     const axe = await new AxeBuilder({ page }).include("#ref-menu").analyze();
     assert.deepEqual(axe.violations.map((v) => v.id), []);
     await page.locator(".ref-item").first().click();
-    assert.match(await page.inputValue("#ed-body"), /\n\n\[식 \(3\.14\)\]\(#eq-3\.14\)$/);
+    assert.match(await page.inputValue("#ed-body"), /\n\n\[식 \(3\.14\)\]\(#eq-3\.14\)\n\n<Figure/);
     await page.keyboard.type("와 같다");
-    assert.match(await page.inputValue("#ed-body"), /#eq-3\.14\)와 같다$/, "the caret is after the link");
+    assert.match(await page.inputValue("#ed-body"), /#eq-3\.14\)와 같다\n\n<Figure/, "the caret is after the link");
 
     await page.click("#preview-btn");
     const frame = page.frameLocator("#preview-frame");
