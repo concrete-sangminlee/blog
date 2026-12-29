@@ -290,8 +290,9 @@ function renderedTree(tree: Node, body: string, mdx: boolean): Node {
   return mdx ? root : (raw(root as never, { file: new VFile(body) }) as unknown as Node);
 }
 
+/** What a reader sees of a paragraph; a tag in a .md post is a node of its own. */
 function plainText(node: Node): string {
-  return node.value ?? (node.children ?? []).map(plainText).join("");
+  return node.type === "html" ? "" : (node.value ?? (node.children ?? []).map(plainText).join(""));
 }
 
 type Add = (severity: Finding["severity"] | "publish", node: Node | number, rule: string, message: string) => void;

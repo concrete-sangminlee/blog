@@ -106,7 +106,7 @@ describe("numberedTargets", () => {
       "tbl-2 표 2 $h$에 따른 결과",
       "tbl-3 Table 3 긴 설명이 두 줄이다",
     ]);
-    assert.deepEqual(listed(`## 결과\n표 4. 물성\n${table}`), ["tbl-4 표 4 물성"], "right below a heading");
+    assert.deepEqual(listed(`## 결과\n*표 4. 물성*\n${table}`), ["tbl-4 표 4 물성"], "right below a heading, in italics");
     assert.deepEqual(listed(`표 1에서 보듯 줄어든다.\n\n${table}\n\n표 2. 표가 없는 문단\n\n글\n\n앞 문장에 이어\n표 3. 물성\n\n${table}`), []);
   });
 

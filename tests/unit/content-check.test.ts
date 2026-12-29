@@ -363,6 +363,10 @@ describe("checkContent: numbered tables", () => {
     }
   });
 
+  it("reads past HTML around the number, as the build does", async () => {
+    assert.deepEqual(await rules(`<b>표 2.</b> 물성\n\n${table}\n\n[표 2](#tbl-2)`, false), []);
+  });
+
   it("reports a number used twice, and a link to one that isn't there", async () => {
     const twice = await checkContent(`표 1. 가\n\n${table}\n\n표 1. 나\n\n${table}`);
     assert.deepEqual(twice.map((f) => `${f.severity}:${f.rule}:${f.line}`), ["error:anchor:9"]);

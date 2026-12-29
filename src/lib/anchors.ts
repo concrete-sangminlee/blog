@@ -121,7 +121,7 @@ export function numberedTargets(body: string): NumberedTarget[] {
     found.push({ id, label, hint: caption.slice(label.length).replace(/^[\s.:]+/, "").trim(), index: figure.index });
   }
   for (const { text, index } of paragraphsAboveTables(prose)) {
-    const caption = text.replaceAll("**", "");
+    const caption = text.replace(/\*+/g, "");
     const id = tableId(caption);
     if (!id) continue;
     const number = captionNumber(caption);
