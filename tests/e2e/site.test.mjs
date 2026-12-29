@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AxeBuilder } from "@axe-core/playwright";
+import sharp from "sharp";
 import { launchBrowser, serveDist } from "./helpers.mjs";
 
 const DIST = path.resolve(process.env.DIST_DIR ?? "dist-fixture");
@@ -177,6 +179,25 @@ describe("fixture site in a browser", () => {
     await page.route(/^https:\/\/(?!127\.0\.0\.1)/, (route) => route.fulfill({ status: 204, body: "" }));
     await page.goto(`${server.origin}${pathname}`);
     return { page, problems };
+  }
+
+  /** The page's fonts are in and, with JavaScript, the formulas have been fitted with them. */
+  async function fontsLoaded(page, { javaScriptEnabled = true } = {}) {
+    await page.waitForLoadState("load");
+    while ((await page.evaluate(() => document.fonts.status)) !== "loaded") await sleep(20);
+    // Without JavaScript the callback would never run.
+    if (javaScriptEnabled) await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  }
+
+  /** Whether the focus ring is drawn half-way down an element's left and right sides. */
+  async function ringShows(page, locator) {
+    const { x, y, width, height } = await locator.boundingBox();
+    // 2px wide, 2px from the element: its middle is 3px out.
+    const clip = { x: Math.floor(x) - 3, y: Math.floor(y + height / 2), width: Math.ceil(width) + 6, height: 1 };
+    const { data, info } = await sharp(await page.screenshot({ clip })).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    // --accent, give or take the page's noise texture.
+    const accent = (i) => [0xe8, 0xa8, 0x49].every((value, c) => Math.abs(data[i * info.channels + c] - value) < 6);
+    return accent(0) && accent(info.width - 1);
   }
 
   it("renders every page without script errors", async () => {
@@ -394,7 +415,7 @@ describe("fixture site in a browser", () => {
     await phone.context().close();
   });
 
-  it("never strands a meta separator, and keeps wide content inside the column", async () => {
+  it("never strands a meta separator, and keeps a video inside the column", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 320, height: 700 } });
     const firstOnLine = await page.evaluate(() => {
       const box = document.querySelector(".post-meta").getBoundingClientRect();
@@ -406,27 +427,6 @@ describe("fixture site in a browser", () => {
     assert.ok(firstOnLine.length >= 2, "the meta row wraps at 320px");
     await page.context().close();
 
-    const { page: math } = await open("/blog/column-buckling-notes/", { viewport: { width: 375, height: 740 }, isMobile: true });
-    const tagged = math.locator("#eq-3\\.14");
-    await tagged.scrollIntoViewIfNeeded();
-    const t = await math.evaluate(() => {
-      const d = document.getElementById("eq-3.14");
-      const bases = d.querySelectorAll(".katex-html > .katex-base");
-      return {
-        tag: d.querySelector(".katex-tag").getBoundingClientRect().left,
-        formulaEnd: bases[bases.length - 1].getBoundingClientRect().right,
-        focusable: d.getAttribute("tabindex"),
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      };
-    });
-    assert.ok(t.tag >= t.formulaEnd - 1, "the equation number follows the formula instead of covering it");
-    assert.equal(t.focusable, "0", "a formula that scrolls can be scrolled from the keyboard");
-    assert.ok(t.overflow <= 0);
-    const rows = math.locator(".katex-display:has(#eq-3\\.16)");
-    assert.equal(await rows.getAttribute("tabindex"), null, "a numbered align block that fits is not a scroll region");
-    assert.equal(await rows.locator("#eq-3\\.15").count(), 1, "each row has its own address");
-    await math.context().close();
-
     const { page: video } = await open("/blog/plain-markdown-post/", { viewport: { width: 375, height: 740 }, isMobile: true });
     const v = await video.evaluate(() => ({
       iframe: document.querySelector(".prose iframe").getBoundingClientRect().width,
@@ -434,6 +434,202 @@ describe("fixture site in a browser", () => {
     }));
     assert.ok(v.iframe <= 340 && v.overflow <= 0, `a 560px YouTube embed fits (${v.iframe}px, overflow ${v.overflow})`);
     await video.context().close();
+  });
+
+  it("keeps every formula and its number inside the column of a phone, with and without JavaScript", async () => {
+    for (const javaScriptEnabled of [true, false]) {
+      for (const width of [320, 360, 390]) {
+        const { page } = await open("/blog/column-buckling-notes/", { viewport: { width, height: 740 }, isMobile: true, javaScriptEnabled });
+        await fontsLoaded(page, { javaScriptEnabled });
+        const at = `@${width}px ${javaScriptEnabled ? "with" : "without"} JavaScript`;
+        const { overflow, column, rows } = await page.evaluate(() => {
+          const box = (el) => (({ left, right }) => ({ left, right }))(el.getBoundingClientRect());
+          return {
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            column: box(document.querySelector(".prose")),
+            rows: [...document.querySelectorAll(".katex-html:has(> .katex-tag)")].map((row) => ({
+              number: box(row.querySelector(".katex-tag > :last-child")),
+              formula: box(row.querySelector(".eq-body")),
+              name: row.querySelector(".katex-tag").textContent.trim(),
+            })),
+          };
+        });
+        assert.ok(overflow <= 0, `${at} the page scrolls sideways by ${overflow}px`);
+        assert.equal(rows.length, 4);
+        for (const { name, number, formula } of rows) {
+          assert.ok(number.right <= column.right + 0.5 && formula.left >= column.left - 0.5, `${at} ${name} ends at ${number.right}, the column at ${column.right}`);
+          assert.ok(number.left >= formula.right, `${at} ${name} starts at ${number.left}, before its formula ends (${formula.right})`);
+        }
+        // Two integrals and a sum of fractions wrap instead of scrolling.
+        if (width >= 360) {
+          for (const id of ["eq-3\\.14", "eq-3\\.17"]) {
+            const { over, lines } = await page.locator(`#${id} .eq-body`).evaluate((el) => ({
+              over: el.scrollWidth - el.clientWidth,
+              lines: new Set([...el.querySelectorAll(".katex-base")].map((b) => Math.round(b.getBoundingClientRect().bottom / 20))).size,
+            }));
+            assert.ok(over <= 0 && lines > 1, `${at} #${id}: ${over}px too wide on ${lines} lines`);
+          }
+        }
+        await page.context().close();
+      }
+    }
+  });
+
+  it("shrinks a formula that is a little too wide, and centres one that fits", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 1360, height: 900 } });
+    await fontsLoaded(page);
+    const lines = await page.evaluate(() =>
+      [...document.querySelectorAll(".katex-display")].map((el) => {
+        const column = el.getBoundingClientRect();
+        const boxes = [...el.querySelectorAll(".katex-base")].map((b) => b.getBoundingClientRect());
+        return {
+          // A longer one leaves no room for equal space on both sides.
+          short: boxes.at(-1).right - boxes[0].left < column.width * 0.7,
+          offCentre: (boxes[0].left + boxes.at(-1).right) / 2 - (column.left + column.right) / 2,
+          wrapped: boxes.some((b, i) => i > 0 && b.left < boxes[i - 1].right - 1),
+          fit: el.querySelector(".eq-body").style.getPropertyValue("--fit"),
+        };
+      }),
+    );
+    assert.ok(lines.filter(({ short }) => short).length >= 3);
+    for (const [i, { short, offCentre, wrapped, fit }] of lines.entries()) {
+      assert.ok(!wrapped && fit === "", `formula ${i + 1} is on one line at its own size`);
+      if (short) assert.ok(Math.abs(offCentre) < 2, `formula ${i + 1} is ${offCentre}px off centre`);
+    }
+    // Narrow the column until the first numbered formula is a tenth too wide.
+    const formula = page.locator("#eq-3\\.17 .eq-body");
+    const full = await formula.evaluate((el) => {
+      const width = [...el.querySelectorAll(".katex-base")].reduce((sum, b) => sum + b.getBoundingClientRect().width, 0);
+      const beside = el.parentElement.querySelector(".katex-tag > :last-child").getBoundingClientRect().width;
+      document.querySelector(".prose").style.width = `${width * 0.9 + beside}px`;
+      dispatchEvent(new Event("resize"));
+      return el.offsetHeight;
+    });
+    await page.waitForFunction(() => document.querySelector("#eq-3\\.17 .eq-body").style.getPropertyValue("--fit") !== "");
+    const fitted = await formula.evaluate((el) => ({ fit: Number(el.style.getPropertyValue("--fit")), over: el.scrollWidth - el.clientWidth, height: el.offsetHeight }));
+    assert.ok(fitted.fit > 0.85 && fitted.fit < 0.9, `--fit is ${fitted.fit}`);
+    assert.ok(fitted.over <= 0 && fitted.height <= full, "it is still on one line");
+    await page.context().close();
+  });
+
+  it("lets the keyboard scroll only the formula that has to scroll, and shows its focus ring", async () => {
+    const { page } = await open("/blog/column-buckling-notes/", { viewport: { width: 390, height: 740 } });
+    await fontsLoaded(page);
+    const regions = page.locator(".eq-body[tabindex]");
+    assert.deepEqual(await regions.evaluateAll((els) => els.map((el) => [el.closest("[id]").id, el.getAttribute("role"), el.tabIndex])), [["eq-3.18", "region", 0]]);
+    assert.match(await regions.getAttribute("aria-label"), /^수식 \d+ \(가로로 스크롤 가능\)$/);
+    await regions.scrollIntoViewIfNeeded();
+    // The edge where it goes on fades by a mask, which would hide the ring too.
+    assert.notEqual(await regions.evaluate((el) => getComputedStyle(el).maskImage), "none");
+    await page.locator("#강성-행렬-mathbfk의-조립 .heading-anchor").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.className), "eq-body");
+    assert.ok(await ringShows(page, regions), "the focus ring is drawn on both sides");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+    await page.context().close();
+  });
+
+  it("lands on a numbered formula, and stays where a reload puts the reader back", async () => {
+    // Safari doesn't keep the text in place when what is above it changes height.
+    const noAnchoring = { content: "html { overflow-anchor: none }" };
+    const settled = async (page) => {
+      await fontsLoaded(page);
+      return page.evaluate(async () => {
+        const top = () => document.getElementById("eq-3.18").getBoundingClientRect().top;
+        for (let last = NaN, same = 0; same < 5; ) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          same = top() === last ? same + 1 : 0;
+          last = top();
+        }
+        return top();
+      });
+    };
+    for (const viewport of [{ width: 1360, height: 700 }, { width: 390, height: 700 }]) {
+      const at = `@${viewport.width}px`;
+      const { page } = await open("/blog/plain-markdown-post/", { viewport });
+      await page.addInitScript(({ content }) => {
+        new MutationObserver((_, observer) => {
+          if (!document.head) return;
+          observer.disconnect();
+          document.head.append(Object.assign(document.createElement("style"), { textContent: content }));
+        }).observe(document, { childList: true, subtree: true });
+      }, noAnchoring);
+      await page.addStyleTag(noAnchoring);
+      // Through the client router, by a click (which also counts as touching the page).
+      await page.locator('.prose a[href="/blog/structural-analysis-notes/"]').evaluate((a) => (a.href = "/blog/column-buckling-notes/#eq-3.18"));
+      await page.locator('.prose a[href="/blog/column-buckling-notes/#eq-3.18"]').click();
+      await page.waitForURL("**/column-buckling-notes/#eq-3.18");
+      let top = await settled(page);
+      assert.ok(top >= 60 && top <= 100, `${at} through the router it lands at ${Math.round(top)}px`);
+
+      const { page: direct } = await open("/blog/does-not-exist/", { viewport });
+      await direct.goto(`${server.origin}/blog/column-buckling-notes/#eq-3.18`);
+      await direct.addStyleTag(noAnchoring);
+      top = await settled(direct);
+      assert.ok(top >= 60 && top <= 100, `${at} opened directly it lands at ${Math.round(top)}px`);
+
+      // Read on, then reload: the browser puts back the old position.
+      await direct.mouse.wheel(0, 900);
+      await direct.waitForFunction(() => scrollY > 0 && document.getElementById("eq-3.18").getBoundingClientRect().top < -300);
+      const read = await settled(direct);
+      await direct.reload();
+      const back = await settled(direct);
+      assert.ok(Math.abs(back - read) < 60, `${at} after a reload the formula is at ${Math.round(back)}px instead of ${Math.round(read)}px`);
+      await direct.context().close();
+      await page.context().close();
+    }
+  });
+
+  it("starts no line with a lone particle", async () => {
+    for (const width of [360, 390, 430]) {
+      const { page } = await open("/blog/column-buckling-notes/", { viewport: { width, height: 740 } });
+      await fontsLoaded(page);
+      const { lone, glued } = await page.evaluate(() => {
+        const lone = [];
+        let glued = 0;
+        for (const block of document.querySelectorAll(".prose p, .prose li, .prose figcaption")) {
+          // Each visible character, or formula box, with the one before it.
+          let before = null;
+          const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.parentElement.closest(".katex-mathml")) continue;
+            const box = node.parentElement.closest(".katex-base");
+            if (box) {
+              before = { char: "식", rect: box.getBoundingClientRect() };
+              continue;
+            }
+            for (let i = 0; i < node.length; i++) {
+              const range = document.createRange();
+              range.setStart(node, i);
+              range.setEnd(node, i + 1);
+              const char = node.data[i];
+              const rect = range.getBoundingClientRect();
+              if (/[가-힣]/.test(char) && before && /[^\s가-힣]|식/.test(before.char) && !/[-/·.,:]/.test(before.char)) {
+                glued++;
+                if (rect.right <= before.rect.left && rect.top > before.rect.top) lone.push(node.data.slice(i, i + 8));
+              }
+              before = { char, rect };
+            }
+          }
+        }
+        return { lone, glued };
+      });
+      assert.ok(glued > 15, `the fixture has ${glued} particles after a formula, link, code or bracket`);
+      assert.deepEqual(lone, [], `@${width}px`);
+      // What holds a particle to a link would be an empty line below a linked picture.
+      const below = await page.evaluate(() => {
+        const link = document.createElement("a");
+        link.href = "/blog/";
+        link.innerHTML = '<img alt="" width="100" height="50" style="margin: 0">';
+        const paragraph = document.querySelector(".prose").appendChild(document.createElement("p"));
+        paragraph.append(link);
+        return paragraph.getBoundingClientRect().bottom - link.firstChild.getBoundingClientRect().bottom;
+      });
+      assert.ok(below < 1, `${below}px below a linked picture`);
+      await page.context().close();
+    }
   });
 
   it("prints code, tables and collapsed details in full on light paper", async () => {
@@ -448,6 +644,7 @@ describe("fixture site in a browser", () => {
       sidebar: getComputedStyle(document.querySelector(".toc-column")).display,
       codeBreak: getComputedStyle(document.querySelector(".prose .expressive-code")).breakInside,
       tableFont: getComputedStyle(document.querySelector(".prose table")).fontSize,
+      mask: getComputedStyle(document.querySelector(".table-scroll")).maskImage,
     }));
     assert.deepEqual(p, {
       pre: "visible",
@@ -457,8 +654,15 @@ describe("fixture site in a browser", () => {
       sidebar: "none",
       codeBreak: "avoid",
       tableFont: "12.8px",
+      mask: "none",
     });
     await page.context().close();
+
+    const { page: links } = await open("/blog/plain-markdown-post/");
+    await links.emulateMedia({ media: "print" });
+    const address = await links.locator('.prose a[href="https://docs.astro.build/"]').evaluate((a) => getComputedStyle(a, "::after").content);
+    assert.match(address, /https:\/\/docs\.astro\.build\//, "a printed link shows where it leads");
+    await links.context().close();
   });
 
   it("keeps navigation usable without JavaScript and in forced-colors mode", async () => {

@@ -18,6 +18,7 @@ npm run build && npm run preview    # 프로덕션 빌드 확인
 - **Publish gate**: `draft: false` 글은 `verified: true`가 있어야 스키마·감사·admin 저장을 모두 통과합니다.
 - **One rulebook**: 제목·설명 길이, slug, 날짜, 문체 감사 규칙이 `src/lib/post-rules.ts` 한 곳에 있고 콘텐츠 스키마, `audit:blog`, `new-post`, admin이 모두 이것을 씁니다.
 - **Writing extras**: 단에 맞춰 줄어든 그림은 눌러서 원래 크기로 보기, 섹션 고유 링크(`#`, 누르면 주소가 복사됨), 코드 줄 번호(```` ```python showLineNumbers ````), 모바일 접이식 목차, 태그 기반 관련 글, 각주(한국어 라벨, 마우스를 올리거나 Tab으로 가면 본문 옆에 내용 미리보기), 번호 붙은 식·그림으로 가는 링크([쓰는 법](writing.md#식과-그림을-번호로-가리키기)), 가로 스크롤 표, KaTeX(수식이 있는 글에서만 로드), 인쇄용 스타일, MDX 컴포넌트 `<Callout>`·`<Figure>`.
+- **Reading on a phone**: 수식은 `rehype-prose`가 식과 번호를 나눠 두어 번호가 늘 화면 안에 있고, 식은 관계 기호 뒤에서 줄이 바뀝니다(괄호 안은 끊지 않음). `src/scripts/formulas.ts`가 조금 넘치는 식을 80%까지 줄여 한 줄에 맞춥니다. 조사는 앞의 수식·링크·괄호·`%`와 같은 줄에 남고, 가로로 스크롤되는 식과 표는 이어지는 쪽 가장자리가 흐려집니다. JavaScript가 없어도 줄바꿈과 스크롤은 그대로 됩니다.
 - **Dark-only theme**: 모든 페이지를 다크 테마로 고정합니다. 모든 글자색이 WCAG AA 명도 대비(4.5:1)를 넘습니다.
 - **Accessible & fast**: CI가 매번 axe-core 검사(WCAG 2.2 AA), 페이지 용량 예산, Lighthouse(모바일, 3회 중앙값)를 돌립니다. 접근성·권장사항·SEO는 100, 성능은 85 미만이면 실패합니다.
 - **Cite & history**: 글 끝의 "이 글 인용하기"에서 참고문헌 형식과 BibTeX를 바로 복사할 수 있고, GitHub의 수정 이력으로 이어집니다. 긴 글에는 맨 위로 버튼이 나타납니다.
@@ -77,6 +78,7 @@ src/
     markdown/       rehype 플러그인 (섹션 링크, 표 래퍼 등)
   admin/        /admin/ 페이지 스크립트 (GitHub 클라이언트, 편집기)
   components/   Astro 컴포넌트 (mdx/: 글에서 쓰는 컴포넌트)
+  scripts/      글 페이지의 브라우저 스크립트 (수식 맞춤)
   utils/        Astro 전용 헬퍼 (컬렉션, 소셜 카드 렌더러)
 scripts/        audit, new-post, check-dist, check-external-links, vendor-pretendard
 tests/          unit/, e2e/, fixtures/blog/, lighthouse.mjs

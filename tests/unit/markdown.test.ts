@@ -5,8 +5,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fromHtml } from "hast-util-from-html";
 import { toHtml } from "hast-util-to-html";
+import { toString } from "hast-util-to-string";
 import katex from "katex";
-import type { Root } from "hast";
+import type { Element, Root } from "hast";
+import { SKIP, visit } from "unist-util-visit";
 import rehypeImageSize from "../../src/lib/markdown/rehype-image-size.ts";
 import rehypeProse, { isLocalFile } from "../../src/lib/markdown/rehype-prose.ts";
 import remarkMathFlag from "../../src/lib/markdown/remark-math-flag.ts";
@@ -118,5 +120,95 @@ describe("rehypeProse equation ids", () => {
   it("leaves unnumbered equations alone", async () => {
     const html = await run('<span class="katex-display"><span class="katex">x</span></span>', [[rehypeProse as never]]);
     assert.doesNotMatch(html, /id=/);
+  });
+});
+
+// All of these read KaTeX's real output: its class names are not an API, and
+// a rename would otherwise go unnoticed until a phone shows it.
+describe("rehypeProse display formulas", () => {
+  const find = (node: Element | Root, name: string): Element[] => {
+    const found: Element[] = [];
+    visit(node, "element", (el) => {
+      if ((el.properties["className"] as string[] | undefined)?.includes(name)) found.push(el);
+    });
+    return found;
+  };
+  const render = (tex: string) => {
+    const tree = fromHtml(katex.renderToString(tex, { displayMode: true }), { fragment: true });
+    rehypeProse()(tree, { data: {} });
+    const [html] = find(tree, "katex-html");
+    assert.ok(html);
+    return { html, parts: html.children as Element[] };
+  };
+  const names = (nodes: Element[]) => nodes.map((node) => (node.properties["className"] as string[])[0]);
+  /** What each unbreakable piece of a formula draws. */
+  const pieces = (parent: Element) => (parent.children as Element[]).map((child) => toString(child).replace(/[\u200b\s]/g, ""));
+
+  it("puts the formula in one box and its number beside it", () => {
+    const { html, parts } = render("a = b + c \\tag{7}");
+    assert.deepEqual(names(parts), ["eq-body", "katex-tag"]);
+    const [body, tag] = parts as [Element, Element];
+    assert.deepEqual(names(body.children as Element[]), ["katex-base", "katex-base", "katex-base"]);
+    // The box may take focus, so only what it holds is hidden from screen readers.
+    assert.equal(html.properties["ariaHidden"], undefined);
+    assert.equal(body.properties["ariaHidden"], undefined);
+    for (const part of [...(body.children as Element[]), tag]) assert.equal(part.properties["ariaHidden"], "true");
+    assert.deepEqual(names(render("a = b").parts), ["eq-body"]);
+  });
+
+  it("does not let a formula wrap inside brackets", () => {
+    const { parts } = render("\\int (a - b)\\,c + [d - (e + f)] = g");
+    assert.deepEqual(pieces(parts[0] as Element), ["∫(a−b)c+", "[d−(e+f)]=", "g"]);
+    // A bracket \\left opens and "\\right." closes, or that nothing closes, holds up nothing.
+    assert.deepEqual(pieces(render("\\left\\{ a + b \\right. = c + d").parts[0] as Element).slice(1), ["c+", "d"]);
+    assert.deepEqual(pieces(render("(a + b = c").parts[0] as Element), ["(a+", "b=", "c"]);
+  });
+
+  it("keeps statements set apart by \\qquad whole", () => {
+    const body = render("M = a, \\qquad V = b \\tag{3}").parts[0] as Element;
+    assert.deepEqual(names(body.children as Element[]), ["eq-part", "eq-part"]);
+    assert.deepEqual((body.children as Element[]).map(pieces), [["M=", "a,"], ["V=", "b"]]);
+    // Every box keeps the strut that gives its line the right height.
+    for (const box of find(body, "katex-base")) assert.deepEqual(names(box.children as Element[])[0], "katex-strut");
+    assert.deepEqual(names((render("(a \\qquad b) = c").parts[0] as Element).children as Element[]), ["katex-base", "katex-base"]);
+  });
+});
+
+describe("rehypeProse particles", () => {
+  const inline = (tex: string) => katex.renderToString(tex);
+  /** The page's text with each unbreakable piece in ‹…›. */
+  const glued = async (html: string) => {
+    const tree = fromHtml(await run(html, [[rehypeProse as never]]), { fragment: true });
+    visit(tree, "element", (el, index, parent) => {
+      const names = (el.properties["className"] as string[] | undefined) ?? [];
+      if (names.includes("katex-mathml") && parent) {
+        parent.children.splice(index ?? 0, 1);
+        return [SKIP, index ?? 0];
+      }
+      if (names.includes("glue")) el.children = [{ type: "text", value: "‹" }, ...el.children, { type: "text", value: "›" }];
+      if (names.includes("loose")) el.children = [{ type: "text", value: "(" }, ...el.children, { type: "text", value: ")" }];
+      return undefined;
+    });
+    return toString(tree).replace(/\u200b/g, "");
+  };
+
+  it("keeps the particle and an opening bracket with an inline formula", async () => {
+    assert.equal(await glued(`<p>좌표 ${inline("\\xi")}에서 (${inline("x")}, 즉) ${inline("w")} 값</p>`), "좌표 ‹ξ에서› ‹(x,› 즉) w 값");
+    assert.equal(await glued(`<p>${inline("w")}(처짐)는</p>`), "w(처짐‹)는›", "a bracket after the formula may start a line");
+  });
+
+  it("lets a long formula wrap, but not before its last piece", async () => {
+    assert.equal(await glued(`<p>${inline("N_1 = (1 - x)/2")}이고</p>`), "‹N1=(1−x)/2이고›");
+    assert.equal(await glued(`<p>${inline("d = a_1 + b_1 + c_1 + e_1")}다</p>`), "‹(d=a1+b1+c1+)e1다›");
+  });
+
+  it("keeps a footnote number with the formula before it", async () => {
+    const ref = '<sup><a href="#fn-1" data-footnote-ref>1</a></sup>';
+    assert.equal(await glued(`<p>${inline("x")}${ref} 끝</p>`), "‹x1› 끝");
+  });
+
+  it("keeps the particle after a bracket, quote or % in plain text, and leaves code alone", async () => {
+    assert.equal(await glued("<p>계수(rank)가 0.03%다. “잠김”이라는 (예) 값</p>"), "계수(rank‹)가› 0.03‹%다›. “잠김‹”이라는› (예) 값");
+    assert.equal(await glued("<p><code>f(x)는</code></p><pre>f(x)는</pre>"), "f(x)는f(x)는");
   });
 });

@@ -420,13 +420,6 @@ a:hover {
   }
 }
 
-/* ── KaTeX ── */
-.katex-display {
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.5rem 0;
-}
-
 /* ── Forced colours (Windows high contrast) ──
    Backgrounds and box-shadows are dropped there, so anything shown only
    by colour needs a border or underline instead. */
@@ -480,9 +473,10 @@ a:hover {
   /* Paper can't scroll: wrap long code lines and let wide tables and
      formulas show in full instead of being cut at the column edge. */
   .prose .table-scroll,
-  .prose .katex-display,
+  .prose .eq-body,
   .expressive-code pre {
     overflow: visible !important;
+    mask-image: none !important;
   }
 
   .expressive-code pre > code,

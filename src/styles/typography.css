@@ -300,7 +300,8 @@
 }
 
 .prose [data-footnote-ref]::before {
-  content: "[";
+  /* The word joiner keeps the number on the line of the word before it. */
+  content: "\2060[";
 }
 
 .prose [data-footnote-ref]::after {
@@ -433,45 +434,160 @@
   margin-bottom: 0;
 }
 
-/* Display math gets breathing room and scrolls instead of overflowing. */
+/* Display math. rehype-prose puts the formula in .eq-body and leaves its
+   number outside, so on a narrow screen the formula wraps at its relations
+   (or scrolls, if one piece alone is too wide) and the number stays in
+   sight. formulas.ts shrinks one that is only a little too wide (--fit). */
 .prose .katex-display {
   margin: 1.75rem 0;
+}
+
+.prose .katex-display > .katex {
+  white-space: normal;
+}
+
+.prose .katex-display > .katex > .katex-html {
+  display: flex;
+  align-items: center;
+}
+
+/* Equal space on both sides (the number is on the right one) centres the
+   formula in the column. */
+.prose .katex-display > .katex > .katex-html::before,
+.prose .katex-display > .katex > .katex-html:not(:has(> .katex-tag))::after {
+  content: "";
+  flex: 1 1 0;
+}
+
+.prose .eq-body {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* KaTeX's -2px margins stick out at the end of a matrix. */
+  padding: 0.25rem 2px 0.25rem 0;
+  overflow: auto hidden;
+  font-size: calc(1em * var(--fit, 1));
+  text-align: left;
   scrollbar-width: thin;
   scrollbar-color: var(--border-hover) transparent;
 }
 
-/* KaTeX pins \tag{} numbers with position:absolute, so in a formula wider
-   than the column the number is drawn on top of the terms. Lay a tagged
-   formula out as a row instead: the number follows the formula and both
-   scroll together, while short formulas stay centred. */
-.prose .katex-display > .katex > .katex-html:has(> .katex-tag) {
+/* Statements that \qquad sets apart: each starts a line of its own where
+   they don't all fit on one. */
+.prose .eq-body:has(> .eq-part) {
   display: flex;
-  align-items: center;
-  width: max-content;
-  min-width: 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 2em;
 }
 
-.prose .katex-display > .katex > .katex-html:has(> .katex-tag)::before {
-  content: "";
-  flex: 1;
+.prose .eq-part {
+  min-width: 0;
+}
+
+/* Space between the lines of a wrapped formula. */
+.prose .eq-body .katex-base {
+  margin-block: 0.25rem;
+}
+
+/* A "\\" outside any environment; KaTeX styles it as a child of .katex-html. */
+.prose :is(.eq-body, .eq-part, .glue, .loose) > .katex-newline {
+  display: block;
 }
 
 .prose .katex-display > .katex > .katex-html > .katex-tag {
   position: static;
-  flex: 1;
-  padding-left: 1.5em;
+  flex: 1 0 0;
+  min-width: max-content;
   text-align: right;
 }
 
+.prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
+  padding-left: 1.25em;
+}
+
 /* A column of numbers (rows of an align block) sticks out by KaTeX's
-   -2px margin, which made formulas that fit scrollable by 2px. */
+   -2px margin. */
 .prose .katex-display > .katex > .katex-html > .katex-tag > .vlist-t2 {
   margin-right: 0;
 }
 
-
 .prose .katex {
   font-size: 1.08em;
+}
+
+@media (width < 40rem) {
+  .prose .katex-display > .katex {
+    font-size: 1em;
+  }
+
+  .prose .katex-display > .katex > .katex-html > .katex-tag > :last-child {
+    padding-left: 0.75em;
+  }
+}
+
+/* A particle stays with what it follows, so no line starts with a lone
+   "에서" or "으로": keep-all holds the letters of a word together but allows
+   a break after ")", "%" or a formula. rehype-prose puts those in .glue;
+   after a link, bold text or code a word joiner does it, which has no width
+   and is never copied. :where() keeps it below the printed link addresses
+   (global.css). */
+.prose .glue {
+  white-space: nowrap;
+}
+
+.prose .glue .loose {
+  white-space: normal;
+}
+
+.prose :where(a:not(.heading-anchor, [data-footnote-ref], :has(> img)), strong, em)::after,
+.prose :where(:not(pre) > code)::after {
+  content: "\2060";
+  content: "\2060" / "";
+}
+
+.prose a:is([href^="#eq-"], [href^="#fig-"], [href^="#tbl-"]) {
+  white-space: nowrap;
+}
+
+/* What scrolls sideways fades at the edge where it goes on. Without
+   overflow the timeline is inactive and nothing is masked. */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade {
+  0% { --fade-start: 0px; --fade-end: 2.5rem; }
+  12% { --fade-start: 2.5rem; }
+  88% { --fade-end: 2.5rem; }
+  100% { --fade-start: 2.5rem; --fade-end: 0px; }
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .prose :is(.eq-body, .table-scroll) {
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+    /* Longhands: the minifier folds a timeline into the shorthand, which
+       browsers reject. */
+    animation-name: scroll-fade;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(self inline);
+    /* Nothing moves by itself here; the reduced-motion rule's near-zero
+       duration would freeze it. */
+    animation-duration: auto !important;
+  }
+
+  /* A mask hides the focus ring as well. */
+  .prose :is(.eq-body, .table-scroll):focus-visible {
+    mask-image: none;
+  }
 }
 
 /* Expressive Code frames sit on the same vertical rhythm as prose. */

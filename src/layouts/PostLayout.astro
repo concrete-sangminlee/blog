@@ -217,6 +217,8 @@ const readingMinutes = getReadingMinutes(body);
 </style>
 
 <script>
+  import "@/scripts/formulas";
+
   // Clicking a section's "#" permalink still jumps to it, and also copies
   // the full URL so it can be pasted straight into a message or a paper.
   // Registered once: module scripts survive ClientRouter navigations.
@@ -236,37 +238,6 @@ const readingMinutes = getReadingMinutes(body);
     window.clearTimeout(Number(el.dataset["timer"]));
     el.dataset["timer"] = String(window.setTimeout(() => el?.classList.remove("show"), 1800));
   }
-
-  // A display formula wider than the column scrolls sideways; keyboard
-  // users can only scroll what they can focus, so such formulas become
-  // named, focusable regions (like the table wrappers). Formulas that fit
-  // stay out of the tab order. Measured after fonts load and on resize.
-  function markScrollableMath() {
-    document.querySelectorAll<HTMLElement>(".prose .katex-display").forEach((el, i) => {
-      if (el.scrollWidth > el.clientWidth + 1) {
-        el.tabIndex = 0;
-        el.setAttribute("role", "region");
-        el.setAttribute("aria-label", `수식 ${i + 1} (가로로 스크롤 가능)`);
-      } else {
-        el.removeAttribute("tabindex");
-        el.removeAttribute("role");
-        el.removeAttribute("aria-label");
-      }
-    });
-  }
-  let resizeTimer = 0;
-  document.addEventListener("astro:page-load", () => {
-    markScrollableMath();
-    void document.fonts.ready.then(markScrollableMath);
-  });
-  window.addEventListener(
-    "resize",
-    () => {
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(markScrollableMath, 200);
-    },
-    { passive: true },
-  );
 
   // Figures that the column shrinks (a wide diagram, a plot) open at full
   // size on click; Escape, the × button or a click anywhere closes them.
