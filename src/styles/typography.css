@@ -12,8 +12,8 @@
 .prose h4 {
   font-family: var(--font-heading);
   color: var(--text-primary);
-  line-height: 1.3;
-  letter-spacing: -0.02em;
+  line-height: 1.35;
+  letter-spacing: -0.03em;
   margin-top: 2.5rem;
   margin-bottom: 1rem;
   /* Distribute words across lines so multi-line headings don't end
@@ -22,7 +22,7 @@
 }
 
 
-.prose h1 { font-size: 2.25rem; font-weight: 700; }
+.prose h1 { font-size: 2.25rem; font-weight: 600; }
 
 /* Section permalinks (added by src/lib/markdown/rehype-prose.ts). Hidden
    until the heading is hovered or the link itself is focused, so they
@@ -76,7 +76,7 @@
 
 .prose h2 {
   font-size: 1.625rem;
-  font-weight: 700;
+  font-weight: 600;
   padding-bottom: 0.625rem;
   border-bottom: 1px solid var(--border);
 }
@@ -102,7 +102,7 @@
 }
 
 .prose em {
-  font-family: var(--font-heading);
+  font-family: var(--font-emphasis);
   font-style: italic;
 }
 
@@ -152,9 +152,7 @@
   margin: 2rem 0;
   background: var(--accent-subtle);
   border-radius: 0 0.5rem 0.5rem 0;
-  font-family: var(--font-heading);
-  font-style: italic;
-  font-size: 1.1rem;
+  font-size: 1.0625rem;
   color: var(--text-secondary);
 }
 
@@ -317,12 +315,12 @@
 
 .prose .footnotes h2 {
   margin-top: 0;
+  font-family: var(--font-body);
   padding-bottom: 0;
   border-bottom: 0;
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
-  letter-spacing: 0.05em;
+  letter-spacing: 0;
   color: var(--text-muted);
 }
 

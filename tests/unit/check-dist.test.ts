@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { SITE } from "../../src/data/site.config.ts";
+import { unicodeRange } from "../../src/lib/heading-glyphs.ts";
 
 const SCRIPT = path.join(import.meta.dirname, "..", "..", "scripts", "check-dist.mjs");
 const URL_BASE = `${SITE.origin}${SITE.base}`;
@@ -20,10 +21,22 @@ function png(width: number, height: number): Buffer {
   return buffer;
 }
 
+/** The heading font's rule as src/utils/heading-font.ts writes it. */
+const fontFace = (chars: string) =>
+  `<style>@font-face{font-family:"Heading KR";src:url("/x.woff2") format("woff2");font-weight:600 700;unicode-range:${unicodeRange([...chars])}}</style>`;
+
 /** Run check-dist on a one-page site and return what it reported. */
-function check(body: string, { image = "/og/default.png", size = [1200, 630] as [number, number] } = {}) {
+function check(
+  body: string,
+  {
+    image = "/og/default.png",
+    size = [1200, 630] as [number, number],
+    head = fontFace("글둘"),
+    files: extra = {} as Record<string, Buffer>,
+  } = {},
+) {
   const dist = mkdtempSync(path.join(temp, "site-"));
-  const page = `<!DOCTYPE html><html lang="ko"><head><title>글</title>
+  const page = `<!DOCTYPE html><html lang="ko"><head><title>글</title>${head}
 <meta name="description" content="열 글자가 넘는 설명입니다.">
 <link rel="canonical" href="${URL_BASE}/">
 <meta property="og:image" content="${URL_BASE}${image}"></head><body><h1>글</h1>${body}</body></html>`;
@@ -32,6 +45,7 @@ function check(body: string, { image = "/og/default.png", size = [1200, 630] as 
     "images/a.png": png(10, 10),
     [image.slice(1)]: png(...size),
     "sitemap-index.xml": "<sitemapindex></sitemapindex>",
+    ...extra,
   };
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dist, name)), { recursive: true });
@@ -120,5 +134,30 @@ describe("check-dist: og:image size", () => {
   it("holds generated cards to 1200×630", () => {
     passes("", { image: "/og/beam.png" });
     reports(/og\/beam\.png is 800×400, expected 1200×630/, "", { image: "/og/beam.png", size: [800, 400] });
+  });
+});
+
+describe("check-dist: heading font", () => {
+  it("reports a heading whose Hangul the font lacks, and says where to add it", () => {
+    const expected = /index\.html: 제목 "처짐 비교"에 제목 글꼴에 없는 글자\(교비짐\)가 있어.*heading-font\.ts의 FIXED에/;
+    reports(expected, "<h2>처짐 비교</h2>", { head: fontFace("글처") });
+    passes("<h2>처짐 비교</h2>", { head: fontFace("글처짐비교") });
+    reports(/없는 글자\(ㄱ\)/, "<h4>ㄱ형강</h4>", { head: fontFace("글형강") });
+    reports(/제목 "글"에/, "", { head: "" });
+  });
+
+  it("reads only what the heading shows", () => {
+    // The permalink's label holds the heading's own text, ">" included.
+    passes('<h2 aria-label="처짐 > 비교">글<a href="#" aria-label="‘글 > 둘’ 섹션 링크">#</a></h2><p>본문</p><h5>작은 제목</h5>');
+    passes('<button data-code="<h2>코드</h2>"></button><!-- <h2>주석</h2> -->');
+    passes("<h2>Newmark-β</h2>");
+    reports(/제목 "a > 나"에/, '<h2><em title="a > b">a &gt; 나</em></h2>');
+  });
+
+  it("holds the font to 120 KB", () => {
+    passes("", { files: { "fonts/heading.woff2": Buffer.alloc(120 * 1024) } });
+    reports(/heading\.woff2: 제목 글꼴이 121KB로 한도 120KB를 넘습니다/, "", {
+      files: { "fonts/heading.woff2": Buffer.alloc(120 * 1024 + 1) },
+    });
   });
 });

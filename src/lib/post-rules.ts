@@ -117,7 +117,7 @@ export function slugAdvice(slug: string): string | null {
 }
 
 /** Top-level paths the site already uses; a post with one of these ids is never built. */
-export const RESERVED_POST_IDS = ["about", "posts", "admin", "og", "images", "404"] as const;
+export const RESERVED_POST_IDS = ["about", "posts", "admin", "og", "fonts", "images", "404"] as const;
 
 /**
  * Why a post id can't be published, or null when it is fine. Posts are

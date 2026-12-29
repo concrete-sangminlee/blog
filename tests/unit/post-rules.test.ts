@@ -227,7 +227,7 @@ describe("post ids", () => {
   it("rejects ids the [slug] route can't serve", () => {
     assert.equal(postIdProblem("structural-analysis-notes"), null);
     assert.match(postIdProblem("2026/note") ?? "", /하위 폴더/);
-    for (const id of ["about", "posts", "admin", "og", "images", "404"]) {
+    for (const id of ["about", "posts", "admin", "og", "fonts", "images", "404"]) {
       assert.match(postIdProblem(id) ?? "", /이미 쓰고 있습니다/, id);
     }
     assert.match(postIdProblem("") ?? "", /글자가 없습니다/);

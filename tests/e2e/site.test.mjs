@@ -618,6 +618,50 @@ describe("fixture site in a browser", () => {
     await forced.context().close();
   });
 
+  it("sets Korean headings in the serif, and loads that font once", async () => {
+    const { page, problems } = await open("/blog/", { viewport: { width: 1360, height: 900 } });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    // The fonts that really drew an element, by the browser's own account.
+    const drawnWith = async (selector) => {
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+      const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+      return fonts.map((font) => font.familyName).join(", ");
+    };
+    const loaded = () => page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("Heading KR") && f.status === "loaded"));
+    const requests = [];
+    page.on("request", (request) => request.url().includes("/fonts/heading") && requests.push(request.url()));
+    await page.reload();
+    await loaded();
+    assert.equal(await page.evaluate(() => document.fonts.check("600 20px 'Heading KR'", "구조공학")), true);
+    assert.match(await drawnWith("h1"), /Noto Serif KR/);
+    assert.match(await drawnWith(".post-card-title a"), /Noto Serif KR/);
+
+    await page.evaluate(() => (window.rule = [...document.querySelectorAll("head style")].find((s) => s.textContent.includes("Heading KR"))));
+    await page.locator(".post-card-title a").first().click();
+    await page.waitForURL("**/structural-analysis-notes/");
+    await page.locator("h1", { hasText: "단순보" }).waitFor();
+    assert.equal(await page.evaluate(() => window.rule.isConnected), true, "the font's rule stays in place across the navigation");
+    await page.waitForLoadState("networkidle");
+    await loaded();
+    assert.equal(await page.evaluate(() => document.fonts.check("600 20px 'Heading KR'", "단순보")), true);
+    for (const selector of ["h1", ".prose h2", ".prose h3"]) assert.match(await drawnWith(selector), /Noto Serif KR/, selector);
+    assert.deepEqual(requests.length, 1, `font requests: ${requests}`);
+
+    // Running text, quotes included, stays in one upright sans.
+    const quote = await page.evaluate(() => {
+      const style = getComputedStyle(document.querySelector(".prose blockquote"));
+      return { style: style.fontStyle, same: style.fontFamily === getComputedStyle(document.querySelector(".prose")).fontFamily };
+    });
+    assert.deepEqual(quote, { style: "normal", same: true });
+    assert.deepEqual(problems, []);
+    await page.context().close();
+    // The admin has none of it: a new post's syllables aren't in the file.
+    assert.doesNotMatch(await read("admin/index.html"), /fonts\/heading/);
+  });
+
   it("lands on a #section in another post after a client-side navigation", async () => {
     for (const viewport of [{ width: 1360, height: 900 }, { width: 390, height: 844 }]) {
       const { page } = await open("/blog/plain-markdown-post/", { viewport });

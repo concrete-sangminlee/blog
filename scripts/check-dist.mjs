@@ -8,10 +8,12 @@
  *   URL and valid JSON-LD; no page has duplicate ids or images without alt,
  *   and images from public/images carry their width and height;
  * - og:image files exist and generated cards are exactly 1200×630 PNGs;
+ * - the heading font has every Hangul syllable of every page's h1 to h4,
+ *   and stays small;
  * - the sitemap lists only pages that exist, and never the admin or 404;
  * - each page stays within a gzipped weight budget for HTML, render-
- *   blocking CSS and entry JS (fonts and images load lazily, so they're
- *   not counted).
+ *   blocking CSS and entry JS (images and the other fonts load lazily,
+ *   so they're not counted).
  *
  *   node scripts/check-dist.mjs [dist-dir]
  */
@@ -19,6 +21,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { SITE as SITE_CONFIG } from "../src/data/site.config.ts";
+import { missingHangul } from "../src/lib/heading-glyphs.ts";
 
 const SITE = SITE_CONFIG.origin;
 const BASE = `${SITE_CONFIG.base}/`;
@@ -32,6 +35,9 @@ const BUDGET = {
   css: 70 * 1024,
   js: 25 * 1024,
   adminJs: 90 * 1024,
+  // Not gzipped: WOFF2 is compressed already. About 600 syllables; the four
+  // example posts need 21 KB.
+  headingFont: 120 * 1024,
 };
 
 const errors = [];
@@ -105,7 +111,7 @@ function parseTags(html) {
     end = html.indexOf(">", end) + 1 || html.length;
     const name = match[1].toLowerCase();
     const source = html.slice(match.index, end);
-    tags.push({ name, attrs, source });
+    tags.push({ name, attrs, source, end });
     open.lastIndex = end;
     // "/>" really closes these inside an <svg>.
     if (RAW_TEXT.has(name) && !source.endsWith("/>")) {
@@ -115,6 +121,17 @@ function parseTags(html) {
     }
   }
   return tags;
+}
+
+/** What a reader sees of the h1 to h4s: their text, without tags (an attribute may hold a ">"). */
+function headingTexts(html, tags) {
+  return tags
+    .filter(({ name }) => /^h[1-4]$/.test(name))
+    .map(({ name, end }) => {
+      const close = html.toLowerCase().indexOf(`</${name}`, end);
+      const inner = html.slice(end, close === -1 ? undefined : close);
+      return decode(inner.replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g, "")).replace(/\s+/g, " ").trim();
+    });
 }
 
 const pageCache = new Map();
@@ -227,6 +244,13 @@ async function checkPage(file) {
     }
     return;
   }
+
+  for (const { heading, missing } of missingHangul(html, headingTexts(html, tags))) {
+    fail(
+      rel,
+      `제목 "${heading}"에 제목 글꼴에 없는 글자(${missing.join("")})가 있어 두 글꼴이 섞여 보입니다. src/utils/heading-font.ts의 FIXED에 이 제목을 추가하세요`,
+    );
+  }
   if (noIndex) return;
 
   const h1s = tags.filter(({ name }) => name === "h1").length;
@@ -279,10 +303,20 @@ async function checkSitemap() {
   }
 }
 
+async function checkHeadingFont() {
+  const file = path.join(distDir, "fonts", "heading.woff2");
+  const size = await stat(file).then((s) => s.size, () => 0);
+  if (size > BUDGET.headingFont) {
+    const kb = (n) => Math.ceil(n / 1024);
+    fail("fonts/heading.woff2", `제목 글꼴이 ${kb(size)}KB로 한도 ${kb(BUDGET.headingFont)}KB를 넘습니다. 모든 쪽이 먼저 받는 파일이니 src/utils/heading-font.ts에서 담는 글자를 줄이세요`);
+  }
+}
+
 const all = await walk(distDir);
 const pages = all.filter((f) => f.endsWith(".html"));
 for (const page of pages) await checkPage(page);
 await checkSitemap();
+await checkHeadingFont();
 
 if (errors.length) {
   console.error(errors.join("\n"));

@@ -14,7 +14,10 @@
 
 /* ── Theme ── */
 @theme {
-  --font-heading: "Newsreader Variable", "Pretendard Variable", Georgia, serif;
+  --font-heading: "Newsreader Variable", "Heading KR", "Pretendard Variable", Georgia, serif;
+  /* Emphasis in running text, where any Hangul may occur: "Heading KR" has
+     only the syllables used in headings. */
+  --font-emphasis: "Newsreader Variable", "Pretendard Variable", Georgia, serif;
   --font-body: "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   /* JetBrains Mono has no Hangul: Pretendard draws the Korean in code

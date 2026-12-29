@@ -54,6 +54,7 @@
     "remark-math": "^6.0.0",
     "satori": "^0.67.1",
     "sharp": "^0.35.6",
+    "subset-font": "^2.10.0",
     "unist-util-visit": "^5.2.0",
     "vfile": "^6.0.3",
     "yaml": "^2.9.1"

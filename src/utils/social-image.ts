@@ -1,9 +1,6 @@
 import { href } from "@/utils/paths";
 import type { BlogPost } from "@/utils/posts";
 
-export const SOCIAL_IMAGE_WIDTH = 1200;
-export const SOCIAL_IMAGE_HEIGHT = 630;
-
 /**
  * Social cards are PNG: X/Twitter, Facebook, LinkedIn, Slack, Discord and
  * KakaoTalk all ignore SVG `og:image`s.
