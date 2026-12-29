@@ -1,15 +1,13 @@
 import { Resvg } from "@resvg/resvg-js";
 import satori from "satori";
-import sharp from "sharp";
 import { loadOgFonts } from "@/utils/og-fonts";
 import { SOCIAL_IMAGE_HEIGHT, SOCIAL_IMAGE_WIDTH } from "@/utils/social-image";
 
 /**
  * Social cards are laid out once with satori (flexbox → SVG with every
  * glyph converted to a path, so no fonts are needed to display it) and
- * then rasterised to PNG with resvg for platforms that reject SVG
- * og:images. The same SVG doubles as the crisp, lightweight thumbnail on
- * post cards, so the two can never drift apart.
+ * then rasterised to PNG with resvg, because platforms reject SVG
+ * og:images.
  */
 
 export interface SocialCardOptions {
@@ -233,7 +231,7 @@ export function renderSocialCardSvg(options: SocialCardOptions): Promise<string>
       .then((result) => {
         if (missing.size > 0) {
           console.warn(
-            `[social-card] "${options.title}": the card font has no glyphs for ${[...missing].map((s) => `"${s}"`).join(", ")}; they will show as boxes on the card and list thumbnail.`,
+            `[social-card] "${options.title}": the card font has no glyphs for ${[...missing].map((s) => `"${s}"`).join(", ")}; they will show as boxes on the card.`,
           );
         }
         return result;
@@ -243,24 +241,8 @@ export function renderSocialCardSvg(options: SocialCardOptions): Promise<string>
   return svg;
 }
 
-export async function renderSocialCard(options: SocialCardOptions, width: number = SOCIAL_IMAGE_WIDTH): Promise<Buffer> {
+export async function renderSocialCard(options: SocialCardOptions): Promise<Buffer> {
   const svg = await renderSocialCardSvg(options);
-  const resvg = new Resvg(svg, {
-    fitTo: { mode: "width", value: width },
-    font: { loadSystemFonts: false },
-  });
+  const resvg = new Resvg(svg, { font: { loadSystemFonts: false } });
   return resvg.render().asPng();
-}
-
-/** Width of list thumbnails: twice the widest card column (16rem). */
-export const THUMBNAIL_WIDTH = 512;
-
-/**
- * The card as a list thumbnail: WebP at twice its displayed size. About
- * 8 KB, against ~19 KB gzipped for the outlined-glyph SVG it replaces,
- * which the browser also had to rasterise.
- */
-export async function renderSocialCardThumbnail(options: SocialCardOptions): Promise<Buffer> {
-  const png = await renderSocialCard(options, THUMBNAIL_WIDTH);
-  return sharp(png).webp({ quality: 80 }).toBuffer();
 }

@@ -63,7 +63,7 @@ describe("checkSiteLinks", () => {
   });
 
   it("reports missing posts, sections and files; a draft only gets warnings", () => {
-    for (const [path, hash] of [["none/", ""], ["beam/", "없는-절"], ["images/none.png", ""], ["og/none.png", ""]] as const) {
+    for (const [path, hash] of [["none/", ""], ["beam/", "없는-절"], ["images/none.png", ""], ["og/none.png", ""], ["og/beam.webp", ""]] as const) {
       const [finding] = checkSiteLinks(link(path, hash), site);
       assert.equal(`${finding?.severity}:${finding?.rule}:${finding?.line}`, "error:broken-link:3", path);
     }

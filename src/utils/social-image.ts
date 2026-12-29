@@ -16,11 +16,6 @@ export function getPostSocialImage(post: BlogPost): string {
   return post.data.image?.url ?? href(`/og/${post.id}.png`);
 }
 
-/** Thumbnail for post cards: the author's image, else the card as a small WebP. */
-export function getPostThumbnail(post: BlogPost): string {
-  return post.data.image?.url ?? href(`/og/${post.id}.webp`);
-}
-
 export function getPostSocialImageAlt(post: BlogPost): string {
   return post.data.image?.alt ?? `${post.data.title} 대표 이미지`;
 }

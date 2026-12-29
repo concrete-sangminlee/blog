@@ -4,114 +4,38 @@ import EmptyState from "@/components/EmptyState.astro";
 import PageIntro from "@/components/PageIntro.astro";
 import PostCard from "@/components/PostCard.astro";
 import SectionHeader from "@/components/SectionHeader.astro";
-import { getAllPosts, getFeaturedPosts } from "@/utils/posts";
-import { SITE } from "@/data/site.config";
+import { getAllPosts } from "@/utils/posts";
+import { HOME, SITE } from "@/data/site.config";
+import { homeLists } from "@/lib/home-lists";
 import { href } from "@/utils/paths";
 
-const allPosts = await getAllPosts();
-const featuredPosts = await getFeaturedPosts();
-// Only the featured posts actually shown are taken out of "recent"; any
-// beyond the first three fall back into the recent list instead of
-// disappearing from the home page.
-const shownFeatured = featuredPosts.slice(0, 3);
-const featuredIds = new Set(shownFeatured.map((post) => post.id));
-const recentPosts = allPosts.filter((post) => !featuredIds.has(post.id)).slice(0, 8);
+const posts = await getAllPosts();
+const { featured, recent, more } = homeLists(posts);
 ---
 
-<BaseLayout title={SITE.title} documentTitle={`${SITE.title} · 구조공학과 인공지능의 기록`} description={SITE.description}>
-  <section class:list={["home-intro", { "home-intro-empty": allPosts.length === 0 }]} aria-labelledby="home-hero-title">
-    <PageIntro
-      headingId="home-hero-title"
-      title="구조공학과 인공지능의 기록"
-      description="구조공학과 인공지능의 교차점에서 기록을 남기기 위한 곳입니다."
-    />
-    {allPosts.length > 0 && (
-      <div class="home-actions">
-        <a href={href("/posts/")} class="btn-accent">
-          전체 글 보기
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12h14M12 5l7 7-7 7"/>
-          </svg>
-        </a>
-      </div>
-    )}
-  </section>
+<BaseLayout title={SITE.title} documentTitle={`${SITE.title} · ${HOME.title}`} description={SITE.description}>
+  <PageIntro title={HOME.title} description={HOME.description} />
 
-  {shownFeatured.length > 0 && (
+  {posts.length === 0 && <EmptyState />}
+
+  {featured.length > 0 && (
     <section class="content-section" aria-labelledby="home-featured">
       <SectionHeader headingId="home-featured" title="추천 글" />
-      <div class="space-y-1">
-        {shownFeatured.map((post, i) => (
-          <PostCard post={post} index={i} />
-        ))}
-      </div>
+      {featured.map((post, i) => (
+        <PostCard post={post} index={i} showFeatured={false} />
+      ))}
     </section>
   )}
 
-  {allPosts.length === 0 ? (
-    <EmptyState />
-  ) : recentPosts.length > 0 && (
+  {recent.length > 0 && (
     <section class="content-section" aria-labelledby="home-recent">
       <SectionHeader headingId="home-recent" title="최근 글" />
-      <div class="space-y-1">
-        {recentPosts.map((post, i) => (
-          <PostCard post={post} index={i} />
-        ))}
-      </div>
-
-      {allPosts.length > 8 && (
-        <div class="mt-8 text-center">
-          <a href={href("/posts/")} class="view-all">
-            전체 글 보기
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 12h14M12 5l7 7-7 7"/>
-            </svg>
-          </a>
-        </div>
+      {recent.map((post, i) => (
+        <PostCard post={post} index={i} />
+      ))}
+      {more && (
+        <p class="link-row"><a href={href("/posts/")}>전체 글 보기 →</a></p>
       )}
     </section>
   )}
 </BaseLayout>
-
-<style>
-  .home-intro {
-    padding-bottom: 3.5rem;
-  }
-
-  @media (min-width: 640px) {
-    .home-intro { padding-bottom: 4.5rem; }
-  }
-
-  /* With no posts the empty-state note follows the intro directly. */
-  .home-intro.home-intro-empty {
-    padding-bottom: 0;
-  }
-
-  .home-intro-empty + :global(.empty-state) {
-    padding-top: 0;
-  }
-
-  .home-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: -1.75rem;
-  }
-
-  .view-all {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: var(--accent);
-    text-decoration: none;
-    transition: all 0.2s ease;
-  }
-
-  .view-all:hover {
-    color: var(--accent-hover);
-    gap: 0.6rem;
-  }
-</style>

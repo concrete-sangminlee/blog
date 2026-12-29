@@ -15,13 +15,13 @@ const { prev, next } = Astro.props;
     {prev ? (
       <a href={href(`/${prev.id}/`)} class="post-nav-link" rel="prev">
         <span class="post-nav-label">← 이전 글</span>
-        <span class="heading-section text-sm">{prev.data.title}</span>
+        <span class="heading-section text-base">{prev.data.title}</span>
       </a>
     ) : <div class="hidden sm:block" aria-hidden="true" />}
     {next && (
       <a href={href(`/${next.id}/`)} class="post-nav-link sm:items-end sm:text-right" rel="next">
         <span class="post-nav-label">다음 글 →</span>
-        <span class="heading-section text-sm">{next.data.title}</span>
+        <span class="heading-section text-base">{next.data.title}</span>
       </a>
     )}
   </nav>

@@ -41,10 +41,6 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "disqus_thread",
   "image-zoom",
   "main-content",
-  "menu-icon-close",
-  "menu-icon-open",
-  "mobile-menu-btn",
-  "mobile-nav",
   "post-article-title",
   "post-comments-heading",
   "related-heading",
@@ -132,7 +128,7 @@ export function checkSiteLinks(links: readonly SiteLink[], site: SiteContents): 
   for (const { path, hash, line } of links) {
     if (["", "about/", "posts/", "admin/"].includes(path)) continue;
     if (!path.endsWith("/")) {
-      const card = /^og\/(.+)\.(?:png|webp)$/.exec(path)?.[1];
+      const card = /^og\/(.+)\.png$/.exec(path)?.[1];
       const generated = /^(?:404\.html|index\.html|version\.json|sitemap-(?:index|0)\.xml|og\/index\.png)$/.test(path) || (card && site.posts.has(card));
       if (!generated && site.hasFile && !site.hasFile(path)) {
         add(line, `${SITE.base}/${path} 파일이 없습니다. public/${path}에 파일을 넣거나 주소를 고치세요`);

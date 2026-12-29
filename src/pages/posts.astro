@@ -21,14 +21,12 @@ const byYear = groupByYear(older, (post) => post.data.pubDate);
 
 {/* An empty list is thin content: keep it out of search until the first
     post is published (the sitemap drops it too, see astro.config.ts). */}
-<ListLayout title="전체 글" description="구조공학과 인공지능에 관한 모든 글을 최신순으로 모았습니다." noIndex={posts.length === 0}>
+<ListLayout title="전체 글" description="구조공학과 인공지능에 관한 모든 글을 최신순으로 모았습니다." empty={posts.length === 0}>
   {posts.length > 0 ? (
     <>
-      <div class="space-y-1">
-        {recent.map((post, i) => (
-          <PostCard post={post} index={i} headingLevel={2} />
-        ))}
-      </div>
+      {recent.map((post, i) => (
+        <PostCard post={post} index={i} headingLevel={2} />
+      ))}
       {byYear.map(([year, list]) => (
         <section class="archive-year" aria-labelledby={`archive-${year}`}>
           <SectionHeader headingId={`archive-${year}`} title={year} />
@@ -64,13 +62,12 @@ const byYear = groupByYear(older, (post) => post.data.pubDate);
     gap: 1.25rem;
     align-items: baseline;
     padding: 0.55rem 0;
-    border-bottom: 1px solid var(--border);
+    border-top: 1px solid var(--border);
   }
 
   .archive-list time {
     flex-shrink: 0;
     min-width: 5.5rem;
-    font-family: var(--font-mono);
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
     color: var(--text-muted);

@@ -17,8 +17,8 @@
   --font-heading: "Newsreader Variable", "Pretendard Variable", Georgia, serif;
   --font-body: "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-  /* JetBrains Mono has no Hangul: Pretendard draws the Korean in mono-set
-     dates and labels instead of whatever the reader's OS substitutes. */
+  /* JetBrains Mono has no Hangul: Pretendard draws the Korean in code
+     comments instead of whatever the reader's OS substitutes. */
   --font-mono: "JetBrains Mono Variable", "Pretendard Variable", ui-monospace, SFMono-Regular,
     Menlo, Consolas, "D2Coding", monospace;
 }
@@ -59,7 +59,7 @@ html {
      width and navigating between them never shifts the layout sideways. */
   scrollbar-gutter: stable;
   /* Keep anything scrolled into view (a focused link, a #section) clear of
-     the fixed header, so keyboard focus is never hidden under it. */
+     the sticky header, so keyboard focus is never hidden under it. */
   scroll-padding-top: calc(5rem + env(safe-area-inset-top));
 }
 
@@ -120,28 +120,27 @@ body::after {
   color: #fff;
 }
 
-/* ── Safe-area padding ── */
-/* With viewport-fit=cover, iPhone landscape notches can clip content at
-   the leading edge. Use max(base, safe-inset) so rectangular viewports
-   keep the Tailwind px-6 value and notched devices get pushed inward. */
-#main-content {
+/* ── Page frame ── */
+/* One frame for the header, every page and the footer: a 45rem text
+   column, 3rem, and a 14rem margin column (contents, dates). With
+   viewport-fit=cover, the insets keep it clear of a landscape notch. */
+.page-frame {
+  width: 100%;
+  max-width: 65rem;
+  margin-inline: auto;
   padding-left: max(1.5rem, env(safe-area-inset-left));
   padding-right: max(1.5rem, env(safe-area-inset-right));
-  /* body is a flex column: grow to push the footer down, and keep the
-     full width that mx-auto would otherwise shrink to the content. */
+}
+
+#main-content {
+  /* body is a flex column: grow to push the footer down. */
   flex: 1 0 auto;
-  width: 100%;
 }
 
 /* The skip link moves focus to <main> (tabindex=-1); outlining the whole
    page there says nothing a sighted keyboard user needs. */
 #main-content:focus {
   outline: none;
-}
-
-.footer {
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
 }
 
 /* ── Keyboard focus ── */
@@ -225,18 +224,18 @@ a:hover {
 /* ── Semantic Classes ── */
 .heading-page {
   font-family: var(--font-heading);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.3;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.035em;
   color: var(--text-primary);
   text-wrap: balance;
 }
 
 .heading-section {
   font-family: var(--font-heading);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   text-wrap: balance;
 }
@@ -244,16 +243,7 @@ a:hover {
 .text-muted-sm {
   font-size: 0.8rem;
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
-}
-
-.accent-line {
-  height: 1px;
-  width: 4rem;
-  margin-top: 0.75rem;
-  background: var(--accent);
 }
 
 .page-intro {
@@ -270,21 +260,11 @@ a:hover {
   }
 }
 
-.page-intro-centered {
-  margin-left: auto;
-  margin-right: auto;
-  text-align: center;
-}
-
 .page-eyebrow {
   margin: 0 0 0.75rem;
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
-  /* Wide tracking suits Latin capitals; Korean labels read as separate
-     syllables with it. */
   letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--accent);
 }
 
@@ -292,131 +272,65 @@ a:hover {
   margin: 0;
   font-family: var(--font-heading);
   font-size: 2rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
-  letter-spacing: 0;
+  letter-spacing: -0.03em;
   color: var(--text-primary);
   text-wrap: balance;
 }
 
 .page-description {
   max-width: 38rem;
-  margin: 1rem 0 0;
-  font-size: 1rem;
+  margin: 0.875rem 0 0;
+  font-size: 1.0625rem;
   line-height: 1.8;
   color: var(--text-secondary);
   text-wrap: pretty;
 }
 
-.page-intro-centered .page-description {
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.page-intro-line {
-  margin-top: 1.25rem;
-}
-
-.page-intro-centered .page-intro-line {
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin-bottom: 1.25rem;
-}
-
 .section-title {
   margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  padding-bottom: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.section-line {
-  flex: 1;
-  height: 1px;
-  background: var(--border);
 }
 
 .content-section {
   margin-bottom: 4rem;
 }
 
-.btn-accent {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 1.25rem;
-  font-size: 0.85rem;
-  font-weight: 500;
-  border-radius: 8px;
-  /* Invisible normally; forced-colors mode draws it, so the button keeps
-     its shape when backgrounds are removed. */
-  border: 1px solid transparent;
-  background: var(--accent);
-  color: var(--bg);
-  transition: all 0.2s ease;
-  text-decoration: none;
-}
-
-.btn-accent:hover {
-  opacity: 0.9;
-  color: var(--bg);
-  transform: translateY(-1px);
-}
-
-.btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.6rem 1.1rem;
-  font-size: 0.85rem;
-  font-weight: 500;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-  transition: all 0.2s ease;
-  text-decoration: none;
-}
-
-.btn-ghost:hover {
-  border-color: var(--border-hover);
-  color: var(--text-primary);
-}
-
 .empty-state {
-  padding: 2.25rem 0;
-  font-size: 0.95rem;
+  padding-top: 1.625rem;
+  border-top: 1px solid var(--border);
   line-height: 1.8;
   color: var(--text-secondary);
 }
 
-.empty-state p {
-  margin: 0;
+/* Text links side by side; the padding is for fingers, the negative margin
+   keeps the first link on the page's left edge. */
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0.5rem 0 0 -0.625rem;
+  font-size: 0.9375rem;
 }
 
-.empty-state-title {
-  font-weight: 600;
-  color: var(--text-primary);
+.link-row a {
+  padding: 0.5rem 0.625rem;
 }
 
-.empty-state-link {
-  display: inline-block;
-  margin-top: 0.75rem;
-  font-size: 0.875rem;
+/* The author's name in both scripts (about page). */
+.page-title [lang="en"] {
+  font-size: 0.6em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-muted);
 }
 
 @media (min-width: 640px) {
   .page-title {
-    font-size: 2.35rem;
+    font-size: 2.75rem;
   }
 }
 
@@ -458,7 +372,6 @@ a:hover {
   body::before,
   body::after,
   #site-header,
-  .header-spacer,
   #scroll-progress,
   .footer,
   .skip-link,

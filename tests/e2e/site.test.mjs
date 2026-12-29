@@ -6,7 +6,7 @@
  *   npm run build:fixture && node --test tests/e2e/site.test.mjs
  */
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -92,7 +92,19 @@ describe("fixture build output", () => {
 
   it("makes the about page the homepage Person's profile and links the homepage", async () => {
     const about = await read("about/index.html");
-    assert.match(about, /<a href="https:\/\/concrete-sangminlee\.github\.io\/" rel="me">/);
+    for (const profile of [
+      "https:\\/\\/concrete-sangminlee\\.github\\.io\\/",
+      "mailto:[^\"]+",
+      "https:\\/\\/scholar\\.google\\.com\\/[^\"]+",
+      "https:\\/\\/orcid\\.org\\/[^\"]+",
+      "https:\\/\\/github\\.com\\/[^\"]+",
+    ]) {
+      const main = about.slice(about.indexOf("<main"), about.indexOf("</main>"));
+      assert.match(main, new RegExp(`<a href="${profile}"[^>]* rel="[^"]*\\bme"`), profile);
+    }
+    // One name for the ear: a real space keeps the two scripts apart.
+    assert.match(about, /<h1[^>]*>이상민 <span lang="en">Sang Min Lee<\/span><\/h1>/);
+    assert.match(about, /<title>소개 \| /);
     const profile = jsonLd(about).find((node) => node["@type"] === "ProfilePage");
     assert.equal(profile.mainEntity["@id"], "https://concrete-sangminlee.github.io/#person");
     assert.match(await read("index.html"), /<title>Sang Min Lee’s Blog · 구조공학과 인공지능의 기록<\/title>/);
@@ -102,6 +114,12 @@ describe("fixture build output", () => {
     const real = path.resolve("dist");
     const empty = await readFile(path.join(real, "posts/index.html"), "utf8");
     assert.match(empty, /<meta name="robots" content="noindex, follow">/);
+    // Nothing to sort yet: the line about the order stays in the metadata.
+    const order = /<p class="page-description">[^<]*최신순으로/;
+    assert.doesNotMatch(empty, order);
+    assert.match(empty, /<meta name="description" content="[^"]*최신순으로/);
+    assert.match(await read("posts/index.html"), order);
+    assert.match(empty, /첫 글을 준비하고 있습니다\./);
     assert.doesNotMatch(await readFile(path.join(real, "sitemap-0.xml"), "utf8"), /\/blog\/posts\//);
     assert.doesNotMatch(await read("posts/index.html"), /noindex/);
     assert.match(await read("sitemap-0.xml"), /\/blog\/posts\/<\/loc>/);
@@ -142,12 +160,22 @@ describe("fixture build output", () => {
     assert.match(fortran, /style="--0:#/);
   });
 
-  it("uses a small WebP of the card as the list thumbnail", async () => {
-    assert.match(await read("posts/index.html"), /src="\/blog\/og\/attention-basics\.webp"/);
-    const webp = await readFile(path.join(DIST, "og/attention-basics.webp"));
-    assert.equal(webp.subarray(8, 12).toString("ascii"), "WEBP");
-    assert.equal(webp.readUInt16LE(26) & 0x3fff, 512, "twice the widest card column");
-    assert.ok(webp.length < 16_000, `thumbnail is ${webp.length} bytes`);
+  it("marks featured posts, except under the heading that says so", async () => {
+    const [home, posts] = [await read("index.html"), await read("posts/index.html")];
+    assert.match(home, /추천 글<\/h2>/);
+    assert.doesNotMatch(home, /class="featured-badge"/);
+    assert.match(posts, /class="featured-badge"[^>]*>추천</);
+    assert.doesNotMatch(home, /전체 글 보기/, "the home page already shows all four posts");
+  });
+
+  it("draws every social card at 1200×630, and no list thumbnails", async () => {
+    const cards = await readdir(path.join(DIST, "og"));
+    assert.ok(cards.includes("index.png") && cards.includes("structural-analysis-notes.png"));
+    for (const card of cards) {
+      assert.match(card, /\.png$/);
+      const png = await readFile(path.join(DIST, "og", card));
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630], card);
+    }
   });
 });
 
@@ -191,6 +219,7 @@ describe("fixture site in a browser", () => {
   it("has no WCAG 2.2 AA accessibility violations (axe-core)", async () => {
     const pages = [
       ["/blog/", 1360],
+      ["/blog/", 390],
       ["/blog/posts/", 1360],
       ["/blog/about/", 1360],
       ["/blog/structural-analysis-notes/", 1360],
@@ -264,16 +293,10 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("works on a phone: menu toggles, inline TOC opens, nothing overflows sideways", async () => {
+  it("works on a phone: inline TOC opens, nothing overflows sideways", async () => {
     const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 0, `page scrolls sideways by ${overflow}px`);
-
-    const button = page.locator("#mobile-menu-btn");
-    await button.click();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    await page.keyboard.press("Escape");
-    assert.equal(await button.getAttribute("aria-expanded"), "false");
 
     await page.locator(".toc-inline summary").click();
     await page.locator(".toc-inline a", { hasText: "결과 비교" }).click();
@@ -371,27 +394,61 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("lists posts compactly with text aligned to the page title", async () => {
-    const { page } = await open("/blog/posts/", { viewport: { width: 1440, height: 900 } });
-    const m = await page.evaluate(() => ({
-      heights: [...document.querySelectorAll(".post-card")].map((c) => c.getBoundingClientRect().height),
-      media: document.querySelector(".post-card-media").getBoundingClientRect().left,
-      h1: document.querySelector("h1").getBoundingClientRect().left,
-    }));
-    assert.ok(m.heights.every((h) => h < 300), `cards are ${m.heights.join(", ")}px tall`);
-    assert.ok(Math.abs(m.media - m.h1) <= 2, "thumbnail column starts at the page grid");
-    await page.context().close();
+  it("lists posts as rows of text that open the post wherever they are clicked", async () => {
+    const TITLE = "\'어텐션\'은 무엇을 보는가: 가중합으로 다시 읽기";
+    for (const viewport of [{ width: 1360, height: 900 }, { width: 390, height: 844 }]) {
+      const { page } = await open("/blog/posts/", { viewport });
+      await page.waitForLoadState("networkidle");
+      const downloads = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => e.name.includes("/og/")).length);
+      assert.equal(downloads, 0, "a list downloads no social cards");
+      const row = page.locator(".post-card").nth(1);
+      // The link is the title, not the date, tags and description too.
+      assert.equal(await row.getByRole("link").count(), 1);
+      assert.equal(await row.getByRole("link", { name: TITLE, exact: true }).count(), 1);
+      for (const part of [".post-card-meta time", ".post-card-desc"]) {
+        await page.goto(`${server.origin}/blog/posts/`);
+        const box = await row.locator(part).boundingBox();
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForURL("**/attention-basics/");
+      }
+      await page.context().close();
+    }
+  });
 
-    const { page: phone } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, isMobile: true });
-    await phone.waitForLoadState("networkidle");
-    const p = await phone.evaluate(() => ({
-      title: document.querySelector(".post-card-title").getBoundingClientRect().left,
-      h1: document.querySelector("h1").getBoundingClientRect().left,
-      fetched: performance.getEntriesByType("resource").filter((e) => e.name.includes("/og/")).length,
-    }));
-    assert.ok(Math.abs(p.title - p.h1) <= 2, "card text lines up with the title on a phone");
-    assert.equal(p.fetched, 0, "phones neither show nor download the generated card thumbnails");
-    await phone.context().close();
+  it("lines the header, titles, columns and footer up on one frame", async () => {
+    // Text edges, not boxes: links have padding around them.
+    const edges = (page) =>
+      page.evaluate(() => {
+        const text = (selector) => {
+          const el = document.querySelector(selector);
+          if (!el) return null;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const rects = [...range.getClientRects()].filter((r) => r.width > 1);
+          return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) };
+        };
+        return {
+          left: [".wordmark", "h1", ".post-card-title", ".prose p", ".footer p"].map((s) => text(s)?.left).filter((x) => x !== undefined),
+          right: ["#site-header nav a:last-child", ".footer li:last-child a"].map((s) => text(s).right),
+          margin: [".post-card-meta time", ".toc-sticky nav a"].map((s) => text(s)?.left).find((x) => x !== undefined && x > 0),
+        };
+      });
+    const spread = (xs) => Math.max(...xs) - Math.min(...xs);
+    for (const width of [1360, 1024, 390]) {
+      const margins = [];
+      for (const pathname of ["/blog/", "/blog/posts/", "/blog/about/", "/blog/nope/", "/blog/structural-analysis-notes/"]) {
+        const { page } = await open(pathname, { viewport: { width, height: 900 } });
+        const e = await edges(page);
+        assert.ok(spread(e.left) <= 1, `${pathname} @${width}: left edges at ${e.left}`);
+        if (width >= 1024) {
+          assert.ok(spread(e.right) <= 1, `${pathname} @${width}: right edges at ${e.right}`);
+          if (e.margin) margins.push(e.margin);
+        }
+        await page.context().close();
+      }
+      // Dates in a list stand where a post has its table of contents.
+      if (width >= 1024) assert.ok(margins.length === 3 && spread(margins) <= 1, `margin column @${width}: ${margins}`);
+    }
   });
 
   it("never strands a meta separator, and keeps wide content inside the column", async () => {
@@ -404,6 +461,34 @@ describe("fixture site in a browser", () => {
         .map((el) => el.getBoundingClientRect().left - box.left);
     });
     assert.ok(firstOnLine.length >= 2, "the meta row wraps at 320px");
+    // The same for tags, once there are enough to wrap: every line starts
+    // with a tag at the page's left edge.
+    const tags = await page.evaluate(() => {
+      const list = document.querySelector(".post-tags");
+      for (let i = 0; i < 6; i++) list.append(list.firstElementChild.cloneNode(true));
+      const starts = [...list.children].map((li) => {
+        const range = document.createRange();
+        range.selectNodeContents(li);
+        return { line: li.offsetTop, x: range.getBoundingClientRect().left };
+      });
+      const lines = Object.values(Object.groupBy(starts, ({ line }) => line)).map(([first]) => first.x);
+      const box = list.getBoundingClientRect();
+      const clip = parseFloat(/inset\((?:0px )*([\d.]+)px\)/.exec(getComputedStyle(list).clipPath)?.[1] ?? "0");
+      return { lines, edge: box.left + clip, h1: document.querySelector("h1").getBoundingClientRect().left };
+    });
+    assert.ok(tags.lines.length >= 2, "the tags wrap");
+    assert.equal(tags.edge, tags.h1, "what is left of the title is clipped");
+    assert.deepEqual([...new Set(tags.lines)], [tags.h1], "each line starts with a tag, not a separator");
+    // The revision date has its own row, whichever font has loaded: when it
+    // wrapped by width, the page shifted as fonts came in.
+    for (const width of [320, 390, 600]) {
+      await page.setViewportSize({ width, height: 700 });
+      const rows = await page.evaluate(() => {
+        const y = (s) => document.querySelector(s).getBoundingClientRect().top;
+        return { date: y(".post-meta-row > time"), reading: y(".reading-time"), updated: y(".post-updated") };
+      });
+      assert.ok(rows.updated > rows.date + 10 && Math.abs(rows.reading - rows.date) < 10, `@${width}: ${JSON.stringify(rows)}`);
+    }
     await page.context().close();
 
     const { page: math } = await open("/blog/column-buckling-notes/", { viewport: { width: 375, height: 740 }, isMobile: true });
@@ -461,28 +546,71 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("keeps navigation usable without JavaScript and in forced-colors mode", async () => {
-    const { page } = await open("/blog/posts/", { viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
-    const phone = await page.evaluate(() => ({
-      header: document.getElementById("site-header").getBoundingClientRect().bottom,
-      h1: document.querySelector("h1").getBoundingClientRect().top,
-    }));
-    assert.ok(phone.h1 >= phone.header, "the no-JS menu does not cover the title");
-    await page.setViewportSize({ width: 1360, height: 900 });
-    const navs = await page.evaluate(() => [...document.querySelectorAll("#site-header nav")].filter((n) => n.offsetParent !== null).length);
-    assert.equal(navs, 1, "desktop shows one navigation, not both");
-    await page.context().close();
+  it("shows the three links at every width, without JavaScript and with a large font", async () => {
+    const LINKS = ["홈", "전체 글", "소개"];
+    const check = async (page, label) => {
+      const header = page.locator("#site-header");
+      assert.equal(await header.locator("nav").count(), 1, label);
+      for (const name of LINKS) assert.equal(await header.getByRole("link", { name, exact: true }).isVisible(), true, `${label}: ${name}`);
+      const m = await page.evaluate(() => {
+        const bar = document.getElementById("site-header").getBoundingClientRect();
+        return {
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          inside: [...document.querySelectorAll("#site-header a")].every((a) => {
+            const r = a.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= bar.bottom;
+          }),
+          clear: document.querySelector("h1").getBoundingClientRect().top >= bar.bottom,
+        };
+      });
+      assert.ok(m.sideways <= 0, `${label}: scrolls sideways by ${m.sideways}px`);
+      assert.ok(m.inside, `${label}: every link is inside the header`);
+      assert.ok(m.clear, `${label}: the title starts below the header`);
+    };
+    for (const javaScriptEnabled of [true, false]) {
+      const { page } = await open("/blog/structural-analysis-notes/", { javaScriptEnabled });
+      for (const width of [320, 390, 768, 1360]) {
+        await page.setViewportSize({ width, height: 800 });
+        await check(page, `${width}px, JavaScript ${javaScriptEnabled}`);
+      }
+      await page.context().close();
+    }
+    // A browser's default font size at twice the usual 16px.
+    const { page: large } = await open("/blog/structural-analysis-notes/");
+    const cdp = await large.context().newCDPSession(large);
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
+    for (const pathname of ["/blog/", "/blog/about/", "/blog/structural-analysis-notes/"]) {
+      await large.goto(`${server.origin}${pathname}`);
+      assert.equal(await large.evaluate(() => getComputedStyle(document.documentElement).fontSize), "32px");
+      for (const width of [320, 390, 768, 1360]) {
+        await large.setViewportSize({ width, height: 800 });
+        await check(large, `${pathname} ${width}px at 32px`);
+      }
+    }
+    await large.context().close();
+  });
 
-    // No script adds the scrolled look, so the wide fixed header has it
-    // from the start. (A fresh page: resizing would start a transition.)
-    const { page: wide } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
-    const bar = await wide.evaluate(() => {
-      const style = getComputedStyle(document.getElementById("site-header"));
-      return { position: style.position, background: style.backgroundColor };
-    });
-    assert.equal(bar.position, "fixed");
-    assert.notEqual(bar.background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
-    await wide.context().close();
+  it("keeps the header in view while reading, with a backdrop, and marks the current page", async () => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1360, height: 900 }]) {
+      const { page } = await open("/blog/structural-analysis-notes/", { viewport });
+      await page.evaluate(() => window.scrollTo({ top: 2000, behavior: "instant" }));
+      await page.waitForFunction(() => document.getElementById("site-header").classList.contains("scrolled"));
+      const m = await page.evaluate(() => [window.scrollY, document.getElementById("site-header").getBoundingClientRect().top]);
+      assert.deepEqual(m, [2000, 0], `@${viewport.width}`);
+      await page.context().close();
+    }
+
+    // Where the links take a second row, it scrolls away with the page.
+    const { page: narrow } = await open("/blog/structural-analysis-notes/", { viewport: { width: 320, height: 700 } });
+    await narrow.evaluate(() => window.scrollTo({ top: 2000, behavior: "instant" }));
+    assert.ok((await narrow.evaluate(() => document.getElementById("site-header").getBoundingClientRect().bottom)) < 0);
+    await narrow.context().close();
+
+    // No script adds the scrolled look, so the header has it from the start.
+    const { page: noJs } = await open("/blog/structural-analysis-notes/", { viewport: { width: 1360, height: 700 }, javaScriptEnabled: false });
+    const background = await noJs.evaluate(() => getComputedStyle(document.getElementById("site-header")).backgroundColor);
+    assert.notEqual(background, "rgba(0, 0, 0, 0)", "article text does not show through the header");
+    await noJs.context().close();
 
     const { page: forced } = await open("/blog/", { forcedColors: "active" });
     const current = await forced.evaluate(() => getComputedStyle(document.querySelector('nav a[aria-current="page"]')).textDecorationLine);
@@ -497,8 +625,11 @@ describe("fixture site in a browser", () => {
       await page.waitForURL("**/structural-analysis-notes/**");
       // Let the smooth scroll and any late style application settle.
       await page.waitForTimeout(1500);
-      const top = await page.evaluate(() => document.getElementById("결과-비교").getBoundingClientRect().top);
-      assert.ok(top > 40 && top < 160, `@${viewport.width}px the heading is at ${Math.round(top)}px`);
+      const { top, header } = await page.evaluate(() => ({
+        top: document.getElementById("결과-비교").getBoundingClientRect().top,
+        header: document.getElementById("site-header").getBoundingClientRect().bottom,
+      }));
+      assert.ok(top > header && top < 160, `@${viewport.width}px the heading is at ${Math.round(top)}px, the header ends at ${header}px`);
       await page.context().close();
     }
   });
@@ -516,62 +647,7 @@ describe("fixture site in a browser", () => {
     await page.context().close();
   });
 
-  it("closes the phone menu when the reader taps or tabs away", async () => {
-    const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
-    const button = page.locator("#mobile-menu-btn");
-    await button.click();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    await page.locator(".prose p").first().tap();
-    assert.equal(await button.getAttribute("aria-expanded"), "false", "a tap outside closes it");
-    await button.click();
-    for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
-    assert.equal(await button.getAttribute("aria-expanded"), "false", "focus leaving the header closes it");
-    await page.context().close();
-  });
-
-  it("shows the links or the menu button at every width, whatever the default font size", async () => {
-    const shown = async (page) => ({
-      links: await page.locator('#site-header nav[aria-label="주 메뉴"]').isVisible(),
-      button: await page.locator("#mobile-menu-btn").isVisible(),
-    });
-
-    // At the usual 16px the switch stays at 768px.
-    const { page: usual } = await open("/blog/structural-analysis-notes/", { viewport: { width: 767, height: 700 } });
-    assert.deepEqual(await shown(usual), { links: false, button: true }, "767px");
-    for (const width of [768, 769]) {
-      await usual.setViewportSize({ width, height: 700 });
-      assert.deepEqual(await shown(usual), { links: true, button: false }, `${width}px`);
-    }
-    await usual.context().close();
-
-    // Chrome's "Large" font size is 20px, which moves Tailwind's md: (48rem)
-    // to 960px: a 900px window is then on the phone side of it.
-    const large = async (options = {}) => {
-      const { page } = await open("/blog/structural-analysis-notes/", { viewport: { width: 900, height: 700 }, ...options });
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20 } });
-      await page.reload();
-      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "20px");
-      return page;
-    };
-    const page = await large();
-    assert.deepEqual(await shown(page), { links: false, button: true }, "900px at 20px");
-    await page.locator("#mobile-menu-btn").click();
-    assert.equal(await page.locator("#mobile-nav").isVisible(), true);
-    // Widening to the desktop links closes the menu, and it stays closed.
-    await page.setViewportSize({ width: 1000, height: 700 });
-    await page.locator('#mobile-menu-btn[aria-expanded="false"]').waitFor({ state: "attached" });
-    assert.deepEqual(await shown(page), { links: true, button: false }, "1000px at 20px");
-    await page.setViewportSize({ width: 900, height: 700 });
-    assert.equal(await page.locator("#mobile-nav").isVisible(), false);
-    await page.context().close();
-
-    const noJs = await large({ javaScriptEnabled: false });
-    assert.equal(await noJs.locator("#site-header nav:visible").count(), 1, "without JavaScript the link row shows");
-    await noJs.context().close();
-  });
-
-  it("wraps a long unbroken word in the phone TOC and in title-and-date rows", async () => {
+  it("wraps a long unbroken word in the phone TOC and in lists of posts", async () => {
     const title = "F.scaled_dot_product_attention과 FlashAttention 비교";
     const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     // Right edges of the row's parts, and of the row itself.
@@ -609,16 +685,19 @@ describe("fixture site in a browser", () => {
     // The archive rows need an eleventh post and the fixture has four, so
     // build one row as posts.astro would, inside that page's style scope.
     const { page: list } = await open("/blog/posts/", { viewport: { width: 320, height: 740 } });
+    await list.locator(".post-card-title a").first().evaluate((el, text) => (el.textContent = text), `torch.nn.functional.${title}`);
+    inside(await edges(list, ".post-card", ".post-card-title, .post-card-desc"), "row of a post");
+    assert.ok((await sideways(list)) <= 0, "a post's title does not widen the page");
     const display = await list.evaluate((text) => {
-      const cards = document.querySelector("main .space-y-1");
-      const scope = [...cards.attributes].find((a) => a.name.startsWith("data-astro-cid-")).name;
+      const css = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).map((rule) => rule.cssText).join("\n");
+      const scope = /\.archive-list\[(data-astro-cid-\w+)\]/.exec(css)[1];
       const ul = document.createElement("ul");
       ul.className = "archive-list";
       const li = ul.appendChild(document.createElement("li"));
       li.appendChild(document.createElement("time")).textContent = "3월 2일";
       li.appendChild(document.createElement("a")).textContent = text;
       for (const el of [ul, ...ul.querySelectorAll("*")]) el.setAttribute(scope, "");
-      cards.after(ul);
+      document.querySelector("main").append(ul);
       return getComputedStyle(li).display;
     }, "scaled_dot_product_attention 구현 비교");
     assert.equal(display, "flex", "the row is styled as an archive row");

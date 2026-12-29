@@ -65,10 +65,10 @@ const readingMinutes = getReadingMinutes(body);
   noIndex={draft}
 >
   <article class="post-layout" aria-labelledby="post-article-title">
-    <header class="mb-12 max-w-[720px]">
+    <header class="post-header mb-12 max-w-[45rem]">
       {draft && <p class="draft-banner" role="note">초안 미리보기: 프로덕션 빌드에는 포함되지 않습니다.</p>}
       {tags.length > 0 && (
-        <ul class="mb-4 flex flex-wrap gap-2" aria-label="태그">
+        <ul class="post-tags" aria-label="태그">
           {tags.map((tag) => (
             <li class="tag-chip">{tag}</li>
           ))}
@@ -77,7 +77,7 @@ const readingMinutes = getReadingMinutes(body);
 
       <h1
         id="post-article-title"
-        class="heading-page text-3xl leading-tight tracking-tight sm:text-4xl lg:text-5xl"
+        class="heading-page text-3xl sm:text-4xl lg:text-5xl"
         transition:name={`post-title-${post.id}`}
       >
         {title}
@@ -93,7 +93,7 @@ const readingMinutes = getReadingMinutes(body);
         <div class="post-meta-row">
           <time datetime={toSiteIso(pubDate)}>{formatDateLong(pubDate)}</time>
           {updatedDate && (
-            <span>
+            <span class="post-updated">
               {"수정\u00a0"}<time datetime={toSiteIso(updatedDate)}>{formatDateLong(updatedDate)}</time>
             </span>
           )}
@@ -111,7 +111,7 @@ const readingMinutes = getReadingMinutes(body);
         </div>
       )}
 
-      <div class="min-w-0 max-w-[720px] flex-1">
+      <div class="min-w-0 max-w-[45rem] flex-1">
         {tocHeadings.length > 1 && (
           <TableOfContents headings={tocHeadings} variant="inline" />
         )}
@@ -161,16 +161,37 @@ const readingMinutes = getReadingMinutes(body);
 </BaseLayout>
 
 <style>
-  /* No uppercase: tags like "PyTorch" or "kN·m" are case-sensitive, and
-     the list cards show them as written. */
-  .tag-chip {
-    display: inline-block;
-    border-radius: 9999px;
-    padding: 0.25rem 0.75rem;
-    font-size: 0.75rem;
+  /* Less than the other pages' intros have: the tags stand above the title. */
+  .post-header {
+    padding-top: 1.5rem;
+  }
+
+  @media (width >= 40rem) {
+    .post-header {
+      padding-top: 2.5rem;
+    }
+  }
+
+  /* Plain text: tags lead nowhere, so they don't look like buttons. As in
+     the row of dates below, the "·" before the first tag of a line is
+     clipped. No uppercase: "PyTorch" and "kN·m" are case-sensitive. */
+  .post-tags {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 0 0.75rem -1.25rem;
+    clip-path: inset(0 0 0 1.25rem);
+    font-size: 0.875rem;
     font-weight: 500;
     color: var(--accent);
-    background: var(--accent-subtle);
+  }
+
+  .tag-chip::before {
+    content: "·";
+    content: "·" / "";
+    display: inline-block;
+    width: 1.25rem;
+    text-align: center;
+    color: var(--text-muted);
   }
 
   .post-meta {
@@ -198,6 +219,15 @@ const readingMinutes = getReadingMinutes(body);
     display: inline-block;
     width: 1.75rem;
     text-align: center;
+  }
+
+  /* Phones: the revision date always has its own row. Left to wrap, the
+     row broke or not depending on which font had loaded. */
+  @media (width < 40rem) {
+    .post-meta-row > .post-updated {
+      order: 1;
+      flex-basis: 100%;
+    }
   }
 
   /* The sidebar comes first in the DOM; as a scroll anchor it would stop
