@@ -154,7 +154,7 @@ export async function inspectContent(body: string, options: ContentCheckOptions 
     for (const url of tagUrls(tag)) {
       const target = resolveSiteUrl(url, base);
       if (target.kind === "section") anchors.link(target.id, node);
-      if (target.kind === "page") links.push({ ...target, line: (node.position?.start.line ?? 0) + lineOffset });
+      if (target.kind === "page") links.push({ ...target, line: (node.position?.start.line ?? 0) + lineOffset, measured: isMeasured(tag) });
       if (target.kind !== "problem") continue;
       // Astro resolves a relative Markdown image as a file next to the post
       // and stops the build, drafts included.
@@ -306,6 +306,10 @@ interface Tag {
 }
 
 const isComponent = (tag: Tag) => tag.jsx && /^[A-Z]/.test(tag.name);
+
+/** Whether the build looks up this image's size: ![…](…), and a <Figure> that doesn't give both. */
+const isMeasured = ({ name, jsx, attributes }: Tag) =>
+  attributes.has("datamarkdown") || (jsx && name === "Figure" && !(attributes.has("width") && attributes.has("height")));
 
 const attributeKey = (name: string) => name.toLowerCase().replace(":", "");
 
